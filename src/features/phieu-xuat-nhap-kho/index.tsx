@@ -6105,7 +6105,7 @@ export function WarehouseSlipPanel({
                                   title="Phân số cuộn tùy ý a/b (1/4, 1/5, 2/7…) hoặc số thập phân (0,25); tối đa 1 cuộn mỗi mã QR"
                                 />
                                 <div className="flex flex-wrap justify-center gap-0.5">
-                                  {(['1', '1/2', '1/3', '1/4', '1/5'] as const).map(preset => (
+                                  {(['1', '1/2', '1/3', '2/3', '1/4', '1/5'] as const).map(preset => (
                                     <button
                                       key={preset}
                                       type="button"

@@ -79,6 +79,10 @@ export function AddDestDialog({
   const [totalWeight, setTotalWeight] = useState('');
   const [warehouse, setWarehouse] = useState('');
   const [dinhMuc, setDinhMuc] = useState('');
+  const [linkMode, setLinkMode] = useState<'component' | 'equivalent'>('equivalent');
+  const [componentIndex, setComponentIndex] = useState('');
+  const [equivalentQty, setEquivalentQty] = useState('1');
+  const [standardQty, setStandardQty] = useState('1');
 
   const materialOptions: MaterialOption[] = useMemo(
     () =>
@@ -224,6 +228,17 @@ export function AddDestDialog({
       setError('ĐM cắt (SL đích / 1 cái gốc) phải > 0.');
       return;
     }
+    const selectedIndex = componentIndex === '' ? -1 : Number(componentIndex);
+    const equivalentAmount = parsePercentInput(equivalentQty);
+    const standardAmount = parsePercentInput(standardQty);
+    if (linkMode === 'equivalent' && (!product.items[selectedIndex] || !(equivalentAmount != null && equivalentAmount > 0) || !(standardAmount != null && standardAmount > 0))) {
+      setError('Chọn thành phần chuẩn và nhập tỷ lệ tương đương lớn hơn 0.');
+      return;
+    }
+    if (linkMode === 'equivalent' && normalizeProductCodeKey(product.items[selectedIndex].code) === normalizeProductCodeKey(trimmedCode)) {
+      setError('Ống tương đương không được trùng thành phần chuẩn.');
+      return;
+    }
 
     const needCreateKho = tubeMode === 'create' || !codeInCatalog;
     let lengthForCreate = parsePercentInput(unitLength);
@@ -246,7 +261,7 @@ export function AddDestDialog({
       }
     }
 
-    if (alreadyComponent && !needCreateKho) {
+    if (linkMode === 'component' && alreadyComponent && !needCreateKho) {
       setError(
         `SP ${product.code} đã có thành phần ${trimmedCode}. Có thể đóng và chọn mã này trên bảng, hoặc chọn mã khác.`
       );
@@ -287,7 +302,21 @@ export function AddDestDialog({
         }
       }
 
-      if (!alreadyComponent) {
+      if (linkMode === 'equivalent') {
+        const nextItems = product.items.map((item, index) => index !== selectedIndex ? item : {
+          ...item,
+          substitutes: [
+            ...(item.substitutes ?? []).filter(sub => normalizeProductCodeKey(sub.code) !== normalizeProductCodeKey(savedCode)),
+            { code: savedCode, name: trimmedName, unit: resolvedUnit, quantity: equivalentAmount!, componentQuantity: standardAmount! }
+          ]
+        });
+        const res = await fetch(`/api/san-pham/${encodeURIComponent(product.id)}`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ npl_phan_tram: productNplItemsToJson(nextItems) })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error) throw new Error(data.error || 'Không lưu được vật tư tương đương.');
+      } else if (!alreadyComponent) {
         const nextItem: ProductNplItem = {
           code: savedCode,
           name: trimmedName,
@@ -331,7 +360,7 @@ export function AddDestDialog({
           <div>
             <h3 className="text-sm font-black uppercase tracking-wider text-slate-950">Thêm ống đích · SP</h3>
             <p className="mt-0.5 text-[11px] text-slate-600">
-              Tạo mã mới vào Kho NVL (nếu chưa có) + gắn thành phần SP + đổ vào phiếu.
+              Tạo hoặc chọn ống, gắn vào SP và đổ vào phiếu.
               {sourceCode ? ` Gốc: ${sourceCode}.` : ''}
             </p>
           </div>
@@ -364,6 +393,7 @@ export function AddDestDialog({
               value={productId}
               onChange={e => {
                 setProductId(e.target.value);
+                setComponentIndex('');
                 setError('');
               }}
               size={5}
@@ -453,9 +483,28 @@ export function AddDestDialog({
             </label>
           )}
 
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <span className="text-xs font-black uppercase text-zinc-500">Gắn ống vào sản phẩm</span>
+            <select value={linkMode} onChange={e => setLinkMode(e.target.value as 'component' | 'equivalent')} className={productFieldClass}>
+              <option value="equivalent">Vật tư tương đương của thành phần</option>
+              <option value="component">Thêm thành phần mới</option>
+            </select>
+            {linkMode === 'equivalent' && <>
+              <select value={componentIndex} onChange={e => setComponentIndex(e.target.value)} className={productFieldClass}>
+                <option value="">— Chọn thành phần chuẩn —</option>
+                {product?.items.map((item, index) => <option key={`${index}-${item.code}`} value={index}>{item.code} · {item.name}</option>)}
+              </select>
+              <div className="flex items-center gap-2 text-xs">
+                <input aria-label="Số lượng ống tương đương" value={equivalentQty} onChange={e => setEquivalentQty(e.target.value)} inputMode="decimal" className={`${productFieldClass} w-20`} />
+                <span>ống đích =</span>
+                <input aria-label="Số lượng vật tư chuẩn" value={standardQty} onChange={e => setStandardQty(e.target.value)} inputMode="decimal" className={`${productFieldClass} w-20`} />
+                <span>thành phần chuẩn</span>
+              </div>
+            </>}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="block space-y-1.5">
-              <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Số lượng / 1 SP *</span>
+              <span className="text-xs font-black uppercase tracking-wider text-zinc-500">{linkMode === 'component' ? 'Số lượng / 1 SP *' : 'Số lượng / 1 SP (khi thêm thành phần)'}</span>
               <input
                 type="text"
                 inputMode="decimal"

@@ -136,7 +136,7 @@ export function findProductsUsingMaterial(
           code: product.code,
           name: product.name,
           role: 'thanh_phan',
-          detail: 'Thành phần'
+          detail: item.quantity != null ? `${item.quantity} ${item.unit || ''} / SP` : item.percent != null ? `${item.percent}% / SP` : 'Thành phần (chưa có định lượng)'
         });
       }
       for (const sub of item.substitutes ?? []) {

@@ -19,6 +19,7 @@ import { AddDestDialog } from './AddDestDialog';
 import { SubstituteDialog } from './SubstituteDialog';
 import {
   buildDestHintsFromProducts,
+  findProductsUsingMaterial,
   type ProductHintRow
 } from './productHints';
 import { parseProductNplItems } from '../san-pham/types';
@@ -385,6 +386,7 @@ function DestinationMaterialTable({
   materialByCode,
   materialCodes,
   materialLabel,
+  products,
   disabled,
   canAdd,
   onAdd,
@@ -406,6 +408,7 @@ function DestinationMaterialTable({
   materialByCode: Map<string, ConversionMaterialOption>;
   materialCodes: string[];
   materialLabel: (code: string) => string;
+  products: ProductHintRow[];
   disabled: boolean;
   canAdd: boolean;
   onAdd: () => void;
@@ -475,6 +478,7 @@ function DestinationMaterialTable({
               });
               const kichThuocTong = calcKichThuocTong(destLen, dinhMuc);
               const totalWeight = calcConversionWeight(unitWeight, qty);
+              const productUses = findProductsUsingMaterial(products, destination.vat_tu_quy_doi);
               const lengthFromCatalog = specs.unitLength != null;
               const missing =
                 Boolean(destination.vat_tu_quy_doi) && !materialByCode.has(destination.vat_tu_quy_doi);
@@ -517,6 +521,11 @@ function DestinationMaterialTable({
                   </td>
                   <td className="max-w-[10rem] px-2.5 py-2.5 text-sm text-slate-800">
                     {material?.name || (destination.vat_tu_quy_doi ? destination.vat_tu_quy_doi : '—')}
+                    {destination.vat_tu_quy_doi && <div className="mt-1 text-[11px] text-slate-600">
+                      {productUses.length ? productUses.map((use, index) => <div key={`${use.code}-${index}`}>
+                        <b>{use.code}</b> {use.name} · {use.role === 'thay_the' ? 'Tương đương' : 'Thành phần'}: {use.detail}
+                      </div>) : 'Chưa gắn sản phẩm'}
+                    </div>}
                   </td>
                   <td className="w-20 px-2 py-2">
                     {lengthFromCatalog ? (
@@ -656,6 +665,7 @@ export default function MaterialConversionPanel({
   const [materialsError, setMaterialsError] = useState('');
   const [materialsRevision, setMaterialsRevision] = useState(0);
   const [products, setProducts] = useState<ProductHintRow[]>([]);
+  const [productsRevision, setProductsRevision] = useState(0);
   const [shiftSettings, setShiftSettings] = useState<ShiftSetting[]>([]);
   const [machines, setMachines] = useState<MachineOption[]>([]);
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -741,7 +751,7 @@ export default function MaterialConversionPanel({
       }
     })();
     return () => controller.abort();
-  }, [showForm]);
+  }, [showForm, productsRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -982,15 +992,6 @@ export default function MaterialConversionPanel({
       setError('Nhập đủ Ngày · Ca · Máy, vật tư gốc và ít nhất một đích (số lượng > 0, không trùng mã).');
       return;
     }
-    const srcWeight = payload.khoi_luong_goc ?? 0;
-    const destWeight = payload.destinations.reduce((sum, item) => sum + (item.khoi_luong_quy_doi ?? 0), 0);
-    // Cho sai số làm tròn TL/cái: tối đa 0,5% khối lượng gốc (tối thiểu 0,01 kg).
-    if (Math.abs(srcWeight - destWeight) > Math.max(0.01, srcWeight * 0.005)) {
-      const msg = `Tổng TL vật tư quy đổi (${formatNumber(destWeight, 3)} kg) khác TL vật tư gốc (${formatNumber(srcWeight, 3)} kg). Vui lòng chỉnh lại trước khi lưu.`;
-      setError(msg);
-      showAppToast(msg, 'error');
-      return;
-    }
     setBusy(true);
     setError('');
     try {
@@ -1199,6 +1200,7 @@ export default function MaterialConversionPanel({
           materialByCode={materialByCode}
           materialCodes={destinationMaterialCodes}
           materialLabel={materialLabel}
+          products={products}
           disabled={busy || materialsLoading || Boolean(materialsError)}
           canAdd={canCreate || canEdit}
           onAdd={() => setShowAddDest(true)}
@@ -1271,7 +1273,7 @@ export default function MaterialConversionPanel({
           <SubstituteDialog
             materialCode={substituteCode}
             material={materialByCode.get(substituteCode)}
-            onClose={() => setSubstituteCode('')}
+            onClose={() => { setSubstituteCode(''); setProductsRevision(n => n + 1); }}
           />
         )}
       </div>

@@ -896,15 +896,14 @@ export default function AcceptanceReportForm({
         });
       };
 
-      // Thành phẩm / gia công: danh mục SP. SP lỗi / SP rác: thêm mã trong kho_nvl theo tên kho.
-      // SP lỗi (Hàng hỏng) cũng nhận mã RAC / Kho rác để chọn RAC · RAC MANG · MT-HANG RAC.
-      mergeOptions(catalogProducts);
+      // SP lỗi chỉ chọn mã thuộc Kho hàng hỏng; các tab khác giữ nguồn danh mục hiện tại.
       if (materialType === 'SP lỗi') {
         mergeOptions(hangHongMaterialOptions);
-        mergeOptions(racMaterialOptions);
+      } else {
+        mergeOptions(catalogProducts);
+        if (materialType === 'SP rác') mergeOptions(racMaterialOptions);
+        mergeOptions(orderProductOptions);
       }
-      if (materialType === 'SP rác') mergeOptions(racMaterialOptions);
-      mergeOptions(orderProductOptions);
 
       let options = [...byCode.values()];
       // Tab Sản lượng (Thành phẩm / Gia công): cấm RAC · NHUAKM (đưa sang SP lỗi / SP rác).

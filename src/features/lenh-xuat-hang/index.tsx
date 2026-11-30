@@ -1888,7 +1888,13 @@ export function ShippingOrdersPanel({
                                   const text = event.target.value;
                                   updateLine(group.id, line.id, { so_luong_text: text, so_luong: parseShippingQuantity(text) ?? 0 });
                                 }}
-                                className={`${orderFieldClass} text-right`}
+                                className={`${orderFieldClass} text-right ${
+                                  (line.so_luong_text ?? '').trim() && parseShippingQuantity(line.so_luong_text ?? '') == null
+                                    ? 'border-rose-400 bg-rose-50 text-rose-700'
+                                    : ''
+                                }`}
+                                title="Số, thập phân (1,5), phân số (2/3) hoặc hỗn số (73+2/3)"
+                                autoComplete="off"
                                 placeholder="VD: 1+1/3"
                               />
                             </div>

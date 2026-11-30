@@ -23,3 +23,16 @@ export function formatShippingQuantity(value: number, expression?: string | null
   }
   return String(value).replace('.', ',');
 }
+
+/**
+ * Số lượng một dòng lệnh xuất khi lưu: giữ nguyên độ chính xác (73+2/3 = 73.666…), không làm tròn 2 chữ số
+ * (làm tròn sẽ lệch so_luong_text và số liệu đối chiếu kho). Chuỗi hỗn số/phân số được đọc đúng.
+ */
+export function normalizeShippingLineQuantity(value: unknown, fallback: (raw: unknown) => number): number {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : 0;
+  if (typeof value === 'string') {
+    const parsed = parseShippingQuantity(value);
+    if (parsed != null) return parsed > 0 ? parsed : 0;
+  }
+  return Math.max(0, fallback(value));
+}

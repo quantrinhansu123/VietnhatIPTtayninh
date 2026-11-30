@@ -649,7 +649,7 @@ export default function AcceptanceReportForm({
           load('/api/cai-dat', data => setShiftSettings(normalizeShiftSettings(data)), 'ca trong Cài đặt'),
           load('/api/san-pham?format=table', data => setCatalogProducts(normalizeCatalogProducts(data)), 'danh mục sản phẩm')
             .finally(() => { if (!cancelled) setIsLoadingProducts(false); }),
-          load('/api/kho-nvl', data => {
+          load('/api/kho-nvl?light=1', data => {
             setHangHongMaterialOptions(normalizeMaterialCatalogOptions(data, isHangHongWarehouse));
             setRacMaterialOptions(normalizeMaterialCatalogOptions(data, isRacWarehouse));
           }, 'danh mục nguyên vật liệu')

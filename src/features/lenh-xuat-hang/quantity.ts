@@ -1,5 +1,15 @@
+/** Đưa ký tự nhập từ bàn phím/IME khác (／ ∕ ⁄ ÷, ＋, số full-width, NBSP) về ASCII để gõ phân số không bị kẹt. */
+export function normalizeShippingQuantityText(raw: string): string {
+  return String(raw ?? '')
+    .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFF10 + 48))
+    .replace(/[／∕⁄÷⧸]/g, '/')
+    .replace(/[＋➕]/g, '+')
+    .replace(/[，]/g, ',')
+    .replace(/[   ]/g, ' ');
+}
+
 export function parseShippingQuantity(raw: string): number | null {
-  const text = raw.trim().replace(',', '.');
+  const text = normalizeShippingQuantityText(raw).trim().replace(',', '.');
   const match = text.match(/^(?:(\d+)\s*\+\s*)?(\d+)\s*\/\s*(\d+)$/);
   if (match) {
     const denominator = Number(match[3]);

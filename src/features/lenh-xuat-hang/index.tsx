@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
-import { formatShippingQuantity, parseShippingQuantity } from './quantity';
+import { formatShippingQuantity, normalizeShippingQuantityText, parseShippingQuantity } from './quantity';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import { RepeatableLineRow, RepeatableLinesBlock } from '../../components/RepeatableLinesBlock';
 import { ShippingDeliveryPrintSheet } from '../../components/ShippingDeliveryPrintSheet';
@@ -1885,7 +1885,7 @@ export function ShippingOrdersPanel({
                                 inputMode="text"
                                 value={line.so_luong_text ?? ''}
                                 onChange={event => {
-                                  const text = event.target.value;
+                                  const text = normalizeShippingQuantityText(event.target.value);
                                   updateLine(group.id, line.id, { so_luong_text: text, so_luong: parseShippingQuantity(text) ?? 0 });
                                 }}
                                 className={`${orderFieldClass} text-right ${

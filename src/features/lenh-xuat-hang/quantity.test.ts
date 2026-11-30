@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseShippingQuantity, formatShippingQuantity, normalizeShippingLineQuantity } from './quantity';
+import { parseShippingQuantity, formatShippingQuantity, normalizeShippingLineQuantity, normalizeShippingQuantityText } from './quantity';
 
 test('số lượng hỗn số được giữ nguyên và dùng giá trị đúng để tính', () => {
   const value = parseShippingQuantity('1+1/3')!;
@@ -35,4 +35,12 @@ test('73+2/3 gõ từng ký tự rồi lưu giữ nguyên giá trị, không là
   assert.equal(normalizeShippingLineQuantity('abc', () => 0), 0);
   // Đối chiếu kho: 3 dòng 73+2/3 cộng lại đúng 221
   assert.ok(Math.abs(saved * 3 - 221) < 1e-9);
+});
+
+test('ký tự / + full-width hoặc dấu chia từ IME được chuẩn hóa', () => {
+  const expected = parseShippingQuantity('73+2/3')!;
+  for (const text of ['73＋2／3', '73+2∕3', '73+2⁄3', '７３+２/３', '73 + 2 / 3', '73+2÷3']) {
+    assert.equal(parseShippingQuantity(text), expected, text);
+  }
+  assert.equal(normalizeShippingQuantityText('１／４'), '1/4');
 });

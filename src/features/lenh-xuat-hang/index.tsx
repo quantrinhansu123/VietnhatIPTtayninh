@@ -762,6 +762,13 @@ export function ShippingOrdersPanel({
     setError('');
   };
 
+  const closeForm = () => {
+    setFormOpen(false);
+    setEditingId(null);
+    setForm(emptyForm('', currentUser?.name || ''));
+    setError('');
+  };
+
   const openEdit = (order: ShippingOrder) => {
     if (!canEdit) return;
     setEditingId(order.id);
@@ -1024,7 +1031,7 @@ export function ShippingOrdersPanel({
       } else {
         showAppToast(editingId ? 'Đã cập nhật lệnh xuất hàng.' : 'Đã tạo lệnh xuất hàng.');
       }
-      setFormOpen(false);
+      closeForm();
       setEditingId(null);
       await loadAll();
     } catch (saveError: unknown) {
@@ -1588,7 +1595,7 @@ export function ShippingOrdersPanel({
               </div>
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
+                onClick={() => closeForm()}
                 className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600"
               >
                 Đóng
@@ -1895,7 +1902,6 @@ export function ShippingOrdersPanel({
                                 }`}
                                 title="Số, thập phân (1,5), phân số (2/3) hoặc hỗn số (73+2/3)"
                                 autoComplete="off"
-                                placeholder="VD: 1+1/3"
                               />
                             </div>
                             <div className="col-span-1 min-w-0">
@@ -1965,7 +1971,7 @@ export function ShippingOrdersPanel({
             <div className="flex shrink-0 justify-end gap-2 border-t border-slate-200 px-3 py-2">
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
+                onClick={() => closeForm()}
                 disabled={isSaving}
                 className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700"
               >

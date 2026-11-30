@@ -26,6 +26,8 @@ Tab **Báo cáo sản lượng**: danh sách NVL lấy đủ từ `san_pham.npl_
 
 **3.2 Cắt lõi dùng trong ca:** khi Tính toán, snapshot gọi `syncBbThucDungRowsCutLoiFromMaterialConversions` từ phiếu `quy_doi_vat_lieu` (ngày·ca·máy): nguồn −KL gốc, đích +KL quy đổi.
 
+**3.2 Gộp vật tư tương đương (phiếu có `lenh_sx_id`):** `mergeEquivalentCutByOrder` (`bbConversionCutLoi.ts`) tra lệnh theo id → SP của lệnh → `nplItems` + `substitutes`. Mã (nguồn/đích) xác định **duy nhất** một thành phần + tỷ lệ (`componentQuantity/quantity`) và dòng thành phần có trong đúng lệnh đó, đúng ngày·ca·máy thì mới gộp vào dòng thành phần: kg thực giữ nguyên, SL = SL phiếu × tỷ lệ, nguồn âm/đích dương, nguồn trừ 1 lần/nhóm. Chi tiết từng mã lưu ở `cutLoiDetails` (snapshot + UI + in). Phần không gộp được (không `lenh_sx_id`, lệnh không tìm thấy, mã mơ hồ nhiều SP/tỷ lệ, thiếu dòng thành phần) giữ cách cũ theo mã; phần đã gộp bị loại khỏi cách cũ nên không tính trùng. Cách cũ khi ≥2 lệnh cùng mã trong ngày·ca·máy: **không phân bổ, không cộng vào dòng nào**; số liệu giữ ở `cutLoiUnallocated` và hiện «* chưa phân bổ» trên tab + in (cột cắt lõi = 0, nên Thực tế sử dụng chưa gồm phần này). Bản ghi API map `id`: phiếu không `nhom_id` có `id` là nguồn độc lập (không dedup theo thông số); cùng `nhom_id` trừ nguồn 1 lần; thiếu cả `id` mới dùng khóa tham số cũ. SL tính độc lập kg (kg=0 vẫn ghi). Chỉ đích Nguồn tới «Dùng trong ca» (hoặc trống ở phiếu cũ) được cộng, ở cả hai đường. Test: `src/utils/bbConversionCutLoi.test.ts`. Bản tính cũ cần **Tính toán** lại.
+
 ## SQL
 
 `supabase-bb-bao-cao-tinh-toan.sql` — chạy trên Supabase (DB hệ thống).

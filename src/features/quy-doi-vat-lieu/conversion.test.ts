@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { parseMaterialConversion, parseMaterialConversionBatch } from './validation';
 import { materialConversionRouter } from './server';
+import { orderMachineMatches } from './orderMachine';
 import {
   buildConversionMaterialOptions,
   calcDestQuantity,
@@ -110,6 +111,9 @@ test('cắt lõi helpers: ĐM → SL đích, KT tổng, TL/cái tỷ lệ chiề
 });
 
 test('validation: requires ngay/ca/may, trims materials, accepts decimal comma', () => {
+  const orderId = '11111111-1111-4111-8111-111111111111';
+  assert.equal(parseMaterialConversion({ ...input, lenh_sx_id: orderId })?.lenh_sx_id, orderId);
+  assert.equal(parseMaterialConversion({ ...input, lenh_sx_id: 'invalid' }), null);
   assert.deepEqual(
     parseMaterialConversion({ ...input, vat_tu_goc: ' NVL-A ', so_luong_goc: '2,5' }),
     { ...input, so_luong_goc: 2.5 }
@@ -207,6 +211,12 @@ test('validation batch: 1 nguồn → nhiều đích, không trùng mã đích',
   assert.equal(parseMaterialConversionBatch({ ...input, destinations: [] }), null);
 });
 
+test('đối chiếu máy bao bì không nhầm số máy', () => {
+  assert.equal(orderMachineMatches('MBB_16', 'MÁY BAO BÌ 16'), true);
+  assert.equal(orderMachineMatches('MBB_1', 'MBB_16'), false);
+  assert.equal(orderMachineMatches('MBB_16', ''), false);
+});
+
 test('API: CRUD, batch 1→N, pagination, date/shift/machine filters and missing records', async () => {
   const id = '11111111-1111-4111-8111-111111111111';
   const id2 = '22222222-2222-4222-8222-222222222222';
@@ -264,7 +274,7 @@ test('API: CRUD, batch 1→N, pagination, date/shift/machine filters and missing
       }
       if (requestedNhomId) {
         return resolve({
-          data: saved.filter(row => row.nhom_id === requestedNhomId).map(row => ({ id: row.id })),
+          data: saved.filter(row => row.nhom_id === requestedNhomId).map(row => ({ id: row.id, lenh_sx_id: row.lenh_sx_id })),
           count: null,
           error: null
         });
@@ -297,6 +307,16 @@ test('API: CRUD, batch 1→N, pagination, date/shift/machine filters and missing
   };
   const client = {
     from(table: string) {
+      if (table === 'lenh_sx') {
+        let orderId = '';
+        return {
+          select() { return this; },
+          eq(_key: string, value: string) { orderId = value; return this; },
+          async maybeSingle() {
+            return { data: orderId === id2 ? { id: id2, ngay: '2026-11-15', ca: '12C1', may: 'MBB_16' } : null, error: null };
+          }
+        };
+      }
       assert.equal(table, 'quy_doi_vat_lieu');
       operation = 'read';
       requestedId = undefined;
@@ -320,6 +340,14 @@ test('API: CRUD, batch 1→N, pagination, date/shift/machine filters and missing
     const created = await request('', 'POST', input);
     assert.equal(created.status, 201);
     assert.equal((await created.json()).record.id, id);
+    assert.equal((await request('', 'POST', { ...input, lenh_sx_id: id })).status, 400);
+    assert.equal((await request('', 'POST', { ...input, lenh_sx_id: id2, ngay: '2026-11-16' })).status, 400);
+    assert.equal((await request('', 'POST', { ...input, lenh_sx_id: id2, ca: '12C2' })).status, 400);
+    assert.equal((await request('', 'POST', { ...input, lenh_sx_id: id2, ma_may: 'MBB_17' })).status, 400);
+    assert.equal((await request(`/${id}`, 'PUT', { ...input, lenh_sx_id: id2 })).status, 200);
+    assert.equal((await request(`/${id}`, 'PUT', { ...input, ngay: '2026-11-16' })).status, 400);
+    assert.equal(saved[0].lenh_sx_id, id2);
+    assert.equal((await request(`/${id}`, 'PUT', { ...input, lenh_sx_id: null })).status, 200);
     Object.keys(filters).forEach(key => { delete filters[key]; });
     const list = await request('?search=NVL&tu_ngay=2026-11-15&den_ngay=2026-11-15&ca=12C1&ma_may=MBB_16', 'GET');
     assert.equal((await list.json()).total, 1);
@@ -372,6 +400,12 @@ test('API: CRUD, batch 1→N, pagination, date/shift/machine filters and missing
     assert.ok(batchData.nhom_id);
     assert.equal(batchData.records[0].dinh_muc, 4);
     assert.equal(batchData.records[0].chieu_dai_goc, 138);
+    const batchInput = { ...input, lenh_sx_id: id2, destinations: [{ vat_tu_quy_doi: 'NVL-B', so_luong_quy_doi: 4 }] };
+    assert.equal((await request('', 'POST', { ...batchInput, lenh_sx_id: id })).status, 400);
+    assert.equal((await request('', 'POST', { ...batchInput, ma_may: 'MBB_17' })).status, 400);
+    assert.equal((await request(`/nhom/${batchData.nhom_id}`, 'PUT', { ...batchInput, ca: '12C2' })).status, 400);
+    assert.equal(saved.length, 2);
+    assert.equal((await request(`/nhom/${batchData.nhom_id}`, 'PUT', { ...batchInput, destinations: batchData.records.map((row: Record<string, unknown>) => ({ id: row.id, vat_tu_quy_doi: row.vat_tu_quy_doi, so_luong_quy_doi: row.so_luong_quy_doi })) })).status, 200);
   } finally {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }

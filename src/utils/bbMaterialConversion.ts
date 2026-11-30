@@ -8,6 +8,9 @@ import { shiftNamesMatch } from './shiftSettings';
 import { extractBbMachineNumber, isBbMachineText } from './controlBoardBbMachineReport';
 
 export type BbMaterialConversionRecord = {
+  /** id bản ghi `quy_doi_vat_lieu` — danh tính từng phiếu, tránh dedup nhầm hai phiếu độc lập. */
+  id?: string | null;
+  lenh_sx_id?: string | null;
   ngay: string;
   ca: string;
   ma_may: string;
@@ -37,6 +40,8 @@ export function mapApiRowsToBbMaterialConversions(
   return rows.map(raw => {
     const row = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     return {
+      id: row.id == null || row.id === '' ? null : String(row.id).trim(),
+      lenh_sx_id: row.lenh_sx_id == null || row.lenh_sx_id === '' ? null : String(row.lenh_sx_id).trim(),
       ngay: String(row.ngay || '').trim(),
       ca: String(row.ca || '').trim(),
       ma_may: String(row.ma_may || '').trim(),

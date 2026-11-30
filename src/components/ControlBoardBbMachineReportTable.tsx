@@ -2438,7 +2438,9 @@ export default function ControlBoardBbMachineReportTable({
     // 3.2 «Trọng lượng cắt lõi dùng trong ca»: mã nguồn −khoi_luong_goc, mã đích +khoi_luong_quy_doi.
     return syncBbThucDungRowsCutLoiFromMaterialConversions({
       rows: withOng,
-      conversions: materialConversions
+      conversions: materialConversions,
+      productionOrders,
+      products
     });
   }, [
     acceptanceReports,
@@ -6220,9 +6222,34 @@ export default function ControlBoardBbMachineReportTable({
                                                   />
                                                   <QtyParen qty={row.finishedQty} />
                                                 </td>
-                                                <td className="px-3 py-2 text-right font-mono tabular-nums text-rose-700">
+                                                <td
+                                                  className="px-3 py-2 text-right font-mono tabular-nums text-rose-700"
+                                                  title={
+                                                    row.cutLoiUnallocated
+                                                      ? 'Phiếu cắt không gắn lệnh và có ≥2 lệnh cùng mã trong ca: chưa phân bổ, không cộng vào dòng nào.'
+                                                      : undefined
+                                                  }
+                                                >
                                                   {formatSignedKg(row.cutLoiKg || 0, 2)}
                                                   <QtyParen qty={row.cutLoiQty} />
+                                                  {row.cutLoiUnallocated ? (
+                                                    <span className="block text-[10px] font-normal text-amber-600">
+                                                      * chưa phân bổ {formatSignedKg(row.cutLoiUnallocated.kg, 2)}
+                                                      {row.cutLoiUnallocated.qty
+                                                        ? ` (${formatNumber(row.cutLoiUnallocated.qty, 2)})`
+                                                        : ''}
+                                                    </span>
+                                                  ) : null}
+                                                  {(row.cutLoiDetails || []).map((d, i) => (
+                                                    <span
+                                                      key={`${d.code}-${d.role}-${i}`}
+                                                      className="block text-[10px] font-normal text-zinc-500"
+                                                      title={`SL phiếu ${d.qty} × tỷ lệ ${d.ratio} = ${d.qtyEquivalent} đơn vị thành phần`}
+                                                    >
+                                                      {d.code} {formatSignedKg(d.kg, 2)}
+                                                      {d.ratio !== 1 ? ` (${formatNumber(d.qtyEquivalent, 2)})` : ''}
+                                                    </span>
+                                                  ))}
                                                 </td>
                                                 <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-700">
                                                   {formatKg(row.tonCuoiKg, 2)}

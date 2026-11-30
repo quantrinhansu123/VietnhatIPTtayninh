@@ -14,8 +14,12 @@ import {
   TableEmptyRow,
   TablePagination
 } from '../../components/shared/table';
-import { getProductionShiftOptions, normalizeShiftSettings, type ShiftSetting } from '../../utils/shiftSettings';
+import { getProductionShiftOptions, normalizeShiftSettings, shiftNamesMatch, type ShiftSetting } from '../../utils/shiftSettings';
+import { parseProductionOrderFilterDate } from '../cai-dat-thoi-gian';
+import { orderMachineMatches } from './orderMachine';
 import { AddDestDialog } from './AddDestDialog';
+import { compareCutLengths } from './cutLength.mjs';
+import { normalizeProductionOrders, type ProductionOrderRow } from '../ke-hoach-san-xuat';
 import { SubstituteDialog } from './SubstituteDialog';
 import {
   buildDestHintsFromProducts,
@@ -66,6 +70,7 @@ type DestinationDraft = {
 };
 
 type FormDraft = {
+  lenh_sx_id: string;
   ngay: string;
   ca: string;
   ma_may: string;
@@ -93,6 +98,7 @@ function newDestinationDraft(partial?: Partial<DestinationDraft>): DestinationDr
 }
 
 const emptyDraft = (): FormDraft => ({
+  lenh_sx_id: '',
   ngay: '',
   ca: '',
   ma_may: '',
@@ -165,19 +171,13 @@ function formatWeightCell(value: number | null | undefined) {
 
 function siblingRowsFor(row: ConversionRow, all: ConversionRow[]) {
   if (row.nhom_id) return all.filter(item => item.nhom_id === row.nhom_id);
-  return all.filter(
-    item =>
-      item.ngay === row.ngay &&
-      item.ca === row.ca &&
-      item.ma_may === row.ma_may &&
-      item.vat_tu_goc === row.vat_tu_goc &&
-      item.so_luong_goc === row.so_luong_goc
-  );
+  return [row];
 }
 
 function draftFromGroup(rows: ConversionRow[]): FormDraft {
   const first = rows[0];
   return {
+    lenh_sx_id: first.lenh_sx_id || '',
     ngay: first.ngay,
     ca: first.ca,
     ma_may: first.ma_may,
@@ -429,6 +429,10 @@ function DestinationMaterialTable({
     const kt = calcKichThuocTong(parseDraftQuantity(item.chieu_dai_quy_doi), parseDraftQuantity(item.dinh_muc));
     return sum + (kt ?? 0);
   }, 0);
+  const actualLengths = compareCutLengths(srcLen, parseDraftQuantity(sourceQty), destinations.map(item => ({
+    length: parseDraftQuantity(item.chieu_dai_quy_doi) ?? materialSpecs(materialByCode.get(item.vat_tu_quy_doi)).unitLength,
+    quantity: parseDraftQuantity(item.so_luong_quy_doi)
+  })));
 
   return (
     <div className="min-w-0">
@@ -621,10 +625,19 @@ function DestinationMaterialTable({
         ĐM = SL đích / 1 cái gốc · SL đích tự = SL gốc × ĐM · KT tổng = chiều dài × ĐM.
         {srcLen != null && srcLen > 0 ? (
           <span className={Math.abs(sumKichThuoc - srcLen) > 0.01 ? ' ml-1 font-semibold text-amber-700' : ' ml-1'}>
-            Σ KT tổng = {formatNumber(sumKichThuoc, 4)} cm {Math.abs(sumKichThuoc - srcLen) > 0.01 ? `(khác chiều dài gốc ${formatNumber(srcLen, 4)} cm)` : '(khớp chiều dài gốc)'}
+            Theo ĐM trên 1 ống gốc: Σ KT = {formatNumber(sumKichThuoc, 4)} cm {Math.abs(sumKichThuoc - srcLen) > 0.01 ? `(khác chiều dài gốc ${formatNumber(srcLen, 4)} cm)` : '(khớp chiều dài gốc)'}
           </span>
         ) : null}
       </p>
+      <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700" role="status">
+        {actualLengths ? <>
+          <span>Tổng chiều dài theo số liệu khai báo: gốc <b>{formatNumber(actualLengths.sourceCm, 2)} cm</b> · sau cắt <b>{formatNumber(actualLengths.destinationCm, 2)} cm</b>. </span>
+          <b className={actualLengths.differenceCm < 0 ? 'text-rose-700' : 'text-slate-700'}>
+            {actualLengths.differenceCm < 0 ? `Vượt ${formatNumber(-actualLengths.differenceCm, 2)} cm` : actualLengths.differenceCm > 0 ? `Còn ${formatNumber(actualLengths.differenceCm, 2)} cm` : 'Tổng chiều dài bằng nhau'}.
+          </b>
+          <span> Chỉ đối chiếu tổng chiều dài; chưa tính hao hụt hay cách chia từng ống.</span>
+        </> : 'Nhập đủ chiều dài và số lượng gốc, các ống đích để đối chiếu tổng chiều dài.'}
+      </div>
     </div>
   );
 }
@@ -665,6 +678,8 @@ export default function MaterialConversionPanel({
   const [materialsError, setMaterialsError] = useState('');
   const [materialsRevision, setMaterialsRevision] = useState(0);
   const [products, setProducts] = useState<ProductHintRow[]>([]);
+  const [orders, setOrders] = useState<ProductionOrderRow[]>([]);
+  const [ordersError, setOrdersError] = useState('');
   const [productsRevision, setProductsRevision] = useState(0);
   const [shiftSettings, setShiftSettings] = useState<ShiftSetting[]>([]);
   const [machines, setMachines] = useState<MachineOption[]>([]);
@@ -704,6 +719,26 @@ export default function MaterialConversionPanel({
     return found.name && found.name !== found.code ? `${found.code} · ${found.name}` : found.code;
   };
   const shiftLabel = (code: string) => shiftOptions.find(item => item.value === code)?.label || code;
+  const matchingOrders = useMemo(() => orders.filter(order =>
+    parseProductionOrderFilterDate(order.startDate) === draft.ngay &&
+    shiftNamesMatch(order.shift, draft.ca) &&
+    orderMachineMatches(draft.ma_may, order.machine !== '-' ? order.machine : order.position)
+  ), [orders, draft.ngay, draft.ca, draft.ma_may]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch('/api/lenh-sx', { signal: controller.signal });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || 'Không tải được lệnh sản xuất.');
+        if (!controller.signal.aborted) { setOrders(normalizeProductionOrders(data)); setOrdersError(''); }
+      } catch (err) {
+        if (!controller.signal.aborted) setOrdersError(err instanceof Error ? err.message : 'Không tải được lệnh sản xuất.');
+      }
+    })();
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -824,11 +859,11 @@ export default function MaterialConversionPanel({
       try {
         const res = await fetch(`/api/quy-doi-vat-lieu?nhom_id=${encodeURIComponent(row.nhom_id)}&page=1`);
         const data = await res.json();
-        if (res.ok && Array.isArray(data.records) && data.records.length > 0) {
-          group = data.records as ConversionRow[];
-        }
-      } catch {
-        // Giữ nhóm từ trang hiện tại nếu tải theo nhom_id thất bại.
+        if (!res.ok || !Array.isArray(data.records) || data.records.length === 0 || data.total > data.records.length) throw new Error(data.error || 'Unable to load the complete group.');
+        group = data.records as ConversionRow[];
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load the group.');
+        return;
       }
     }
     setEditingNhomId(row.nhom_id || null);
@@ -934,6 +969,14 @@ export default function MaterialConversionPanel({
       setError('Chọn Máy trước khi lưu.');
       return;
     }
+    if (!draft.lenh_sx_id && editingIds.length === 0) {
+      setError('Chọn lệnh sản xuất cho phiếu cắt lõi.');
+      return;
+    }
+    if (draft.lenh_sx_id && !matchingOrders.some(order => order.id === draft.lenh_sx_id)) {
+      setError('Lệnh sản xuất không khớp ngày, ca và máy; vui lòng chọn lại.');
+      return;
+    }
     if (materialsLoading || materialsError || !materialByCode.has(draft.vat_tu_goc)) {
       setError('Vui lòng chọn Vật tư gốc từ danh mục Kho NVL.');
       return;
@@ -954,6 +997,7 @@ export default function MaterialConversionPanel({
       ngay: draft.ngay,
       ca: draft.ca,
       ma_may: draft.ma_may,
+      lenh_sx_id: draft.lenh_sx_id || null,
       vat_tu_goc: draft.vat_tu_goc,
       so_luong_goc: draft.so_luong_goc,
       chieu_dai_goc: srcLen,
@@ -1012,6 +1056,7 @@ export default function MaterialConversionPanel({
             ngay: input.ngay,
             ca: input.ca,
             ma_may: input.ma_may,
+            lenh_sx_id: input.lenh_sx_id,
             vat_tu_goc: input.vat_tu_goc,
             so_luong_goc: input.so_luong_goc,
             khoi_luong_goc: input.khoi_luong_goc,
@@ -1031,16 +1076,7 @@ export default function MaterialConversionPanel({
           })
         });
       } else if (isEdit) {
-        for (const id of editingIds) {
-          const del = await fetch(`/api/quy-doi-vat-lieu/${id}`, { method: 'DELETE' });
-          const delData = await del.json().catch(() => ({}));
-          if (!del.ok) throw new Error(delData.error || 'Không thể cập nhật nhóm quy đổi cũ.');
-        }
-        res = await fetch('/api/quy-doi-vat-lieu', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(input)
-        });
+        throw new Error('Legacy entries support one destination only; create a new entry for additional destinations.');
       } else {
         res = await fetch('/api/quy-doi-vat-lieu', {
           method: 'POST',
@@ -1170,6 +1206,12 @@ export default function MaterialConversionPanel({
           </fieldset>
         </div>
       </div>
+      <div className="mt-3 min-w-0 text-xs font-semibold text-slate-700">
+        <span>Lệnh sản xuất {editingIds.length === 0 ? '*' : '(phiếu cũ có thể chưa gắn)'}</span>
+        <FilterCombobox label="Chọn lệnh sản xuất" value={draft.lenh_sx_id || 'all'} options={matchingOrders.map(order => order.id)} includeAll={false} compact className="mt-1 w-full" searchPlaceholder="Tìm mã lệnh, sản phẩm…" formatOption={id => { const order = orders.find(item => item.id === id); return order ? `${order.code} · ${order.productCode} · ${order.startDate} · ${order.machine} · ${order.shift}` : id; }} onChange={id => setDraft(prev => ({ ...prev, lenh_sx_id: id }))} />
+        {!ordersError && draft.ngay && draft.ca && draft.ma_may && matchingOrders.length === 0 && <p className="mt-1 text-amber-700">Không tìm thấy lệnh khớp ngày, ca và máy.</p>}
+        {ordersError && <p role="alert" className="mt-1 text-rose-700">{ordersError}</p>}
+      </div>
       <div className="mt-3 space-y-3">
         <SourceMaterialTable
           selectLabel={materialsLoading ? 'Đang tải Kho NVL…' : 'Chọn vật tư gốc'}
@@ -1297,6 +1339,7 @@ export default function MaterialConversionPanel({
         <TableHeadCell>Ngày</TableHeadCell>
         <TableHeadCell>Ca</TableHeadCell>
         <TableHeadCell>Máy</TableHeadCell>
+        <TableHeadCell>Lệnh SX</TableHeadCell>
         <TableHeadCell>Vật tư gốc</TableHeadCell>
         <TableHeadCell align="right">Dài gốc</TableHeadCell>
         <TableHeadCell>Nguồn lấy</TableHeadCell>
@@ -1310,13 +1353,14 @@ export default function MaterialConversionPanel({
         <TableHeadCell align="right">TL đích</TableHeadCell>
         <TableHeadCell align="center">Thao tác</TableHeadCell>
       </TableHead>
-      <TableBody>{loading ? <TableEmptyRow colSpan={15}>Đang tải…</TableEmptyRow> : groupedList.length === 0 ? <TableEmptyRow colSpan={15}>Chưa có quy đổi khớp bộ lọc Ngày · Ca · Máy.</TableEmptyRow> : groupedList.flatMap(group => {
+      <TableBody>{loading ? <TableEmptyRow colSpan={16}>Đang tải…</TableEmptyRow> : groupedList.length === 0 ? <TableEmptyRow colSpan={16}>Chưa có quy đổi khớp bộ lọc Ngày · Ca · Máy.</TableEmptyRow> : groupedList.flatMap(group => {
         const first = group[0];
         return group.map((row, index) => (
           <TableRow key={row.id}>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? formatDisplayDate(row.ngay) : ''}</td>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? shiftLabel(row.ca) : ''}</td>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? machineLabel(row.ma_may) : ''}</td>
+            <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? (row.lenh_sx_id ? orders.find(order => order.id === row.lenh_sx_id)?.code || 'Không tìm thấy lệnh' : 'Chưa gắn') : ''}</td>
             <td className="px-3 py-3 text-sm">{index === 0 ? materialLabel(row.vat_tu_goc) : ''}</td>
             <td className="px-3 py-3 text-right font-mono text-sm">
               {index === 0 ? formatWeightCell(row.chieu_dai_goc) : ''}

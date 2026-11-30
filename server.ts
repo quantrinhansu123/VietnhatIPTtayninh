@@ -1,4 +1,5 @@
 import express from 'express';
+import { parseShippingQuantity } from './src/features/lenh-xuat-hang/quantity';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -2931,6 +2932,12 @@ function parseShippingOrderBody(
       ten_sp: pickRowField(row, ['ten_sp', 'ten_san_pham', 'name'], ''),
       don_vi: pickRowField(row, ['don_vi', 'unit'], ''),
       so_luong: Math.max(0, parseDriverReconciliationNumber(row.so_luong ?? row.quantity)),
+      so_luong_text: (() => {
+        const raw = typeof row.so_luong_text === 'string' ? row.so_luong_text.trim() : '';
+        const parsed = parseShippingQuantity(raw);
+        const qty = Math.max(0, parseDriverReconciliationNumber(row.so_luong ?? row.quantity));
+        return raw.length <= 100 && parsed != null && Math.abs(parsed - qty) < 1e-9 ? raw : null;
+      })(),
       don_gia: Math.max(0, parseDriverReconciliationNumber(row.don_gia ?? row.unit_price)),
       tong_tien: Math.max(
         0,

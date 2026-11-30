@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
+import { formatShippingQuantity, parseShippingQuantity } from './quantity';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import { RepeatableLineRow, RepeatableLinesBlock } from '../../components/RepeatableLinesBlock';
 import { ShippingDeliveryPrintSheet } from '../../components/ShippingDeliveryPrintSheet';
@@ -43,6 +44,7 @@ export type ShippingOrderLine = {
   ten_sp: string;
   don_vi: string;
   so_luong: number;
+  so_luong_text?: string;
   don_gia: number;
   tong_tien: number;
   thanh_toan: string;
@@ -157,6 +159,7 @@ function createLine(partial?: Partial<ShippingOrderLine>): ShippingOrderLine {
     ten_sp: partial?.ten_sp || '',
     don_vi: partial?.don_vi || '',
     so_luong: soLuong,
+    so_luong_text: partial?.so_luong_text ?? (soLuong ? formatShippingQuantity(soLuong) : ''),
     don_gia: donGia,
     tong_tien: tongTien,
     thanh_toan: partial?.thanh_toan || '',
@@ -295,6 +298,7 @@ function parseLines(value: unknown): ShippingOrderLine[] {
         ten_sp: pickText(row, ['ten_sp', 'ten_san_pham', 'name'], ''),
         don_vi: pickText(row, ['don_vi', 'unit'], ''),
         so_luong: Number(row.so_luong ?? row.quantity ?? 0),
+        so_luong_text: typeof row.so_luong_text === 'string' ? row.so_luong_text : undefined,
         don_gia: Number(row.don_gia ?? row.unit_price ?? 0),
         tong_tien: Number(row.tong_tien ?? row.total_amount ?? row.thanh_tien ?? 0),
         thanh_toan: pickText(row, ['thanh_toan', 'hinh_thuc_tt', 'payment'], ''),
@@ -849,6 +853,7 @@ export function ShippingOrdersPanel({
         );
         if (found) {
           found.so_luong += product.qty;
+          found.so_luong_text = formatShippingQuantity(found.so_luong);
           found.tong_tien = found.so_luong * found.don_gia;
           continue;
         }
@@ -962,6 +967,10 @@ export function ShippingOrdersPanel({
         setError(showSaveFailure(`Số lượng phải lớn hơn 0 (${line.ma_sp || line.ten_sp}).`));
         return;
       }
+      if (parseShippingQuantity(line.so_luong_text ?? '') == null || Math.abs(parseShippingQuantity(line.so_luong_text ?? '')! - line.so_luong) > 1e-9) {
+        setError(showSaveFailure(`Số lượng không hợp lệ (${line.ma_sp || line.ten_sp}). Nhập ví dụ 1+1/3.`));
+        return;
+      }
     }
 
     setIsSaving(true);
@@ -986,6 +995,7 @@ export function ShippingOrdersPanel({
           ten_sp: line.ten_sp.trim(),
           don_vi: line.don_vi.trim(),
           so_luong: line.so_luong,
+          so_luong_text: line.so_luong_text,
           don_gia: line.don_gia,
           tong_tien: line.tong_tien,
           thanh_toan: group.thanh_toan.trim(),
@@ -1087,6 +1097,7 @@ export function ShippingOrdersPanel({
           ten_sp: line.ten_sp.trim(),
           don_vi: line.don_vi.trim(),
           so_luong: line.so_luong,
+          so_luong_text: line.so_luong_text,
           don_gia: line.don_gia,
           tong_tien: line.tong_tien,
           thanh_toan: line.thanh_toan.trim(),
@@ -1305,7 +1316,7 @@ export function ShippingOrdersPanel({
                   </td>
                   <td className="px-4 py-3 text-zinc-700">{order.dia_chi_giao || '—'}</td>
                   <td className="px-4 py-3 text-center font-mono font-bold text-zinc-800">
-                    {formatNumber(qty, 2)}
+                    {formatShippingQuantity(qty)}
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge label={order.trang_thai || 'Chờ xuất'} color={statusBadgeColor(order.trang_thai)} />
@@ -1454,7 +1465,7 @@ export function ShippingOrdersPanel({
                                   <td className="px-2 py-2 font-mono font-bold text-slate-800">{line.ma_sp || '—'}</td>
                                   <td className="px-2 py-2 font-semibold text-slate-800">{line.ten_sp || '—'}</td>
                                   <td className="px-2 py-2 text-slate-600">{line.don_vi || '—'}</td>
-                                  <td className="px-2 py-2 text-right font-mono font-bold">{formatNumber(line.so_luong || 0, 2)}</td>
+                                  <td className="px-2 py-2 text-right font-mono font-bold">{formatShippingQuantity(line.so_luong || 0, line.so_luong_text)}</td>
                                   <td className="px-2 py-2 text-right font-mono">{formatMoney(line.don_gia || 0)}</td>
                                   <td className="px-2 py-2 text-right font-mono font-bold">{formatMoney(line.tong_tien || 0)}</td>
                                 </tr>
@@ -1870,15 +1881,15 @@ export function ShippingOrdersPanel({
                             </div>
                             <div className="col-span-1 min-w-0">
                               <input
-                                type="number"
-                                min={0}
-                                step="any"
-                                value={line.so_luong || ''}
-                                onChange={event =>
-                                  updateLine(group.id, line.id, { so_luong: Number(event.target.value) || 0 })
-                                }
+                                type="text"
+                                inputMode="text"
+                                value={line.so_luong_text ?? ''}
+                                onChange={event => {
+                                  const text = event.target.value;
+                                  updateLine(group.id, line.id, { so_luong_text: text, so_luong: parseShippingQuantity(text) ?? 0 });
+                                }}
                                 className={`${orderFieldClass} text-right`}
-                                placeholder="0"
+                                placeholder="VD: 1+1/3"
                               />
                             </div>
                             <div className="col-span-1 min-w-0">

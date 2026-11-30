@@ -1,4 +1,5 @@
 export type MaterialConversionInput = {
+  lenh_sx_id?: string | null;
   ngay: string;
   ca: string;
   ma_may: string;
@@ -38,6 +39,7 @@ export type MaterialConversionDestinationInput = {
 
 /** 1 nguồn → nhiều đích (cùng Ngày · Ca · Máy · vật tư gốc). */
 export type MaterialConversionBatchInput = {
+  lenh_sx_id?: string | null;
   ngay: string;
   ca: string;
   ma_may: string;
@@ -193,6 +195,8 @@ export function parseMaterialConversion(body: unknown): MaterialConversionInput 
   }
   const nhomId = parseOptionalUuid(value.nhom_id);
   if (nhomId === undefined && value.nhom_id != null && value.nhom_id !== '') return null;
+  const orderId = parseOptionalUuid(value.lenh_sx_id);
+  if (orderId === undefined && value.lenh_sx_id != null && value.lenh_sx_id !== '') return null;
   const record: MaterialConversionInput = {
     ngay: parseIsoDate(value.ngay),
     ca: text(value.ca, 100),
@@ -214,6 +218,7 @@ export function parseMaterialConversion(body: unknown): MaterialConversionInput 
     ghi_chu_quy_doi: ghiChuQuyDoi,
     nguon_toi: nguonToi
   };
+  if (orderId !== undefined) record.lenh_sx_id = orderId;
   if (nhomId) record.nhom_id = nhomId;
   else if (nhomId === null) record.nhom_id = null;
   if (
@@ -245,6 +250,8 @@ export function parseMaterialConversionBatch(body: unknown): MaterialConversionB
   if (nguonLay === undefined || ghiChuGoc === undefined) return null;
   const nhomId = parseOptionalUuid(value.nhom_id);
   if (nhomId === undefined && value.nhom_id != null && value.nhom_id !== '') return null;
+  const orderId = parseOptionalUuid(value.lenh_sx_id);
+  if (orderId === undefined && value.lenh_sx_id != null && value.lenh_sx_id !== '') return null;
   const rawDestinations = Array.isArray(value.destinations) ? value.destinations : null;
   if (!rawDestinations || rawDestinations.length === 0) return null;
   const destinations: MaterialConversionDestinationInput[] = [];
@@ -272,6 +279,7 @@ export function parseMaterialConversionBatch(body: unknown): MaterialConversionB
   };
   if (nhomId) batch.nhom_id = nhomId;
   else if (nhomId === null) batch.nhom_id = null;
+  if (orderId !== undefined) batch.lenh_sx_id = orderId;
   if (
     !batch.ngay ||
     !batch.ca ||
@@ -291,6 +299,7 @@ export function batchToRecords(
   nhomId: string
 ): MaterialConversionInput[] {
   return batch.destinations.map(destination => ({
+    ...(batch.lenh_sx_id !== undefined ? { lenh_sx_id: batch.lenh_sx_id } : {}),
     ngay: batch.ngay,
     ca: batch.ca,
     ma_may: batch.ma_may,

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { shiftNamesMatch } from '../../utils/shiftSettings';
+import { orderMachineMatches } from './orderMachine';
 import {
   batchToRecords,
   parseMaterialConversion,
@@ -38,6 +40,7 @@ export function materialConversionRouter(client: SupabaseClient | null) {
       /column .* does not exist/i.test(msg) ||
       /schema cache/i.test(msg);
     if (!schemaMiss) return msg;
+    if (/lenh_sx_id/i.test(msg)) return 'Chưa có cột lệnh sản xuất cho phiếu cắt lõi; cần chạy migration cat_loi_lenh_san_xuat.';
     if (/chieu_dai_|dinh_muc|kich_thuoc_tong|trong_luong_tren_cai_|ghi_chu_/i.test(msg)) {
       return 'Chưa có cột cắt lõi (hoặc schema cache chưa reload). Chạy lại supabase-quy-doi-vat-lieu-cat-loi.sql rồi Settings → API → Reload schema.';
     }
@@ -61,6 +64,21 @@ export function materialConversionRouter(client: SupabaseClient | null) {
   async function updateRow(id: string, record: MaterialConversionInput) {
     const payload = { ...record, updated_at: new Date().toISOString() };
     return client!.from(TABLE).update(payload).eq('id', id).select('*').maybeSingle();
+  }
+
+  async function checkOrder(record: { lenh_sx_id?: string | null; ngay: string; ca: string; ma_may: string }) {
+    if (!record.lenh_sx_id) return null;
+    const { data, error } = await client!.from('lenh_sx').select('*').eq('id', record.lenh_sx_id).maybeSingle();
+    if (error) return { status: 500, error: errorText(error) };
+    if (!data) return { status: 400, error: 'Không tìm thấy lệnh sản xuất.' };
+    const pick = (keys: string[]) => keys.map(key => String(data[key] ?? '').trim()).find(Boolean) || '';
+    const date = String(data.ngay ?? data.ngay_bat_dau ?? '').trim().slice(0, 10);
+    const selectedMachine = pick(['may', 'ten_may', 'ma_may', 'machine']);
+    const machine = selectedMachine && selectedMachine !== '-' ? selectedMachine : pick(['vi_tri', 'position']);
+    if (date !== record.ngay || !shiftNamesMatch(pick(['ca', 'shift']), record.ca) || !orderMachineMatches(record.ma_may, machine)) {
+      return { status: 400, error: 'Lệnh sản xuất không khớp ngày, ca và máy.' };
+    }
+    return null;
   }
 
   router.get('/', async (req, res) => {
@@ -152,6 +170,8 @@ export function materialConversionRouter(client: SupabaseClient | null) {
       const nhomId = batch.nhom_id && isId(batch.nhom_id) ? batch.nhom_id : randomUUID();
       const records = batchToRecords(batch, nhomId);
       try {
+        const orderError = await checkOrder(batch);
+        if (orderError) return res.status(orderError.status).json({ error: orderError.error });
         const { data, error } = await insertRows(records);
         if (error) return res.status(500).json({ error: errorText(error) });
         return res.status(201).json({ records: data ?? [], nhom_id: nhomId });
@@ -171,6 +191,8 @@ export function materialConversionRouter(client: SupabaseClient | null) {
       nhom_id: record.nhom_id && isId(record.nhom_id) ? record.nhom_id : randomUUID()
     };
     try {
+      const orderError = await checkOrder(withNhom);
+      if (orderError) return res.status(orderError.status).json({ error: orderError.error });
       const { data, error } = await insertRows([withNhom]);
       if (error) return res.status(500).json({ error: errorText(error) });
       const row = data?.[0] ?? null;
@@ -191,10 +213,18 @@ export function materialConversionRouter(client: SupabaseClient | null) {
       });
     }
     try {
-      const existing = await client!.from(TABLE).select('id').eq('nhom_id', nhomId);
+      const existing = await client!.from(TABLE).select('id,lenh_sx_id').eq('nhom_id', nhomId);
       if (existing.error) return res.status(500).json({ error: errorText(existing.error) });
       const existingIds = new Set((existing.data ?? []).map(row => String(row.id)));
       if (existingIds.size === 0) return res.status(404).json({ error: 'Không tìm thấy nhóm quy đổi.' });
+
+      if (batch.lenh_sx_id === undefined) {
+        const ids = new Set((existing.data ?? []).map(row => row.lenh_sx_id || null));
+        if (ids.size !== 1) return res.status(400).json({ error: 'Nhóm có nhiều lệnh sản xuất, hãy chọn lại lệnh.' });
+        batch.lenh_sx_id = [...ids][0] as string | null;
+      }
+      const orderError = await checkOrder(batch);
+      if (orderError) return res.status(orderError.status).json({ error: orderError.error });
 
       const keepIds = new Set<string>();
       const updatedRecords: Record<string, unknown>[] = [];
@@ -243,6 +273,14 @@ export function materialConversionRouter(client: SupabaseClient | null) {
     const id = String(req.params.id || '');
     if (!isId(id)) return res.status(400).json({ error: 'ID không hợp lệ.' });
     try {
+      if (record.lenh_sx_id === undefined) {
+        const existing = await client!.from(TABLE).select('lenh_sx_id').eq('id', id).maybeSingle();
+        if (existing.error) return res.status(500).json({ error: errorText(existing.error) });
+        if (!existing.data) return res.status(404).json({ error: 'Không tìm thấy quy đổi vật liệu.' });
+        record.lenh_sx_id = existing.data.lenh_sx_id || null;
+      }
+      const orderError = await checkOrder(record);
+      if (orderError) return res.status(orderError.status).json({ error: orderError.error });
       const { data, error } = await updateRow(id, record);
       if (error) return res.status(500).json({ error: errorText(error) });
       if (!data) return res.status(404).json({ error: 'Không tìm thấy quy đổi vật liệu.' });

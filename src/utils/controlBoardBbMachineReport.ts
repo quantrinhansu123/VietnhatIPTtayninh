@@ -8942,6 +8942,18 @@ export type BbThucDungLineRow = {
   cutLoiKg?: number;
   /** 3.2: số lượng quy đổi tương ứng (hiện trong ngoặc cạnh cắt lõi). */
   cutLoiQty?: number;
+  /** 3.2: chi tiết nguồn khi gộp vật tư tương đương theo lệnh (xem bbConversionCutLoi.ts). */
+  cutLoiDetails?: Array<{
+    code: string;
+    role: 'nguon' | 'dich';
+    kg: number;
+    qty: number;
+    qtyEquivalent: number;
+    ratio: number;
+    nhomId?: string | null;
+  }>;
+  /** 3.2: phiếu cắt không gắn lệnh, ≥2 lệnh cùng mã trong ngày·ca·máy → chưa phân bổ (không cộng vào cột cắt lõi). */
+  cutLoiUnallocated?: { kg: number; qty: number };
   /** 3.2: SL tồn đầu ca trên phiếu (hiện trong ngoặc cạnh kg). */
   tonDauQty?: number;
   /** 3.2: SL tồn cuối ca trên phiếu (hiện trong ngoặc cạnh kg). */

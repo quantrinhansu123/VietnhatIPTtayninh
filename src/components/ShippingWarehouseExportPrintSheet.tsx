@@ -1,4 +1,5 @@
 import { formatNumber } from '../utils';
+import { formatShippingQuantity } from '../features/lenh-xuat-hang/quantity';
 import { vietNhatLogoUrl } from './layout/constants';
 import type { ShippingOrder } from '../features/lenh-xuat-hang';
 
@@ -139,7 +140,7 @@ export function ShippingWarehouseExportSheet({
                 </td>
                 <td className="bb-xk-left">{line.ten_sp || '—'}</td>
                 <td>{line.don_vi || '—'}</td>
-                <td className="bb-xk-qty">{formatNumber(line.so_luong || 0, 2)}</td>
+                <td className="bb-xk-qty">{formatShippingQuantity(line.so_luong || 0)}</td>
                 <td className="bb-xk-blank" />
                 <td className="bb-xk-blank" />
               </tr>

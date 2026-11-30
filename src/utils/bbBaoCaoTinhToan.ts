@@ -415,7 +415,9 @@ export function buildBbMachineReportSnapshot(input: {
   // 3.2 «Trọng lượng cắt lõi dùng trong ca» = phiếu quy đổi khớp ngày·ca·máy.
   const thucDungRows = syncBbThucDungRowsCutLoiFromMaterialConversions({
     rows: thucDungRowsKhongTron,
-    conversions: input.materialConversions || []
+    conversions: input.materialConversions || [],
+    productionOrders: input.productionOrders,
+    products: input.products
   });
   const thucDungGroups = groupBbThucDungLines(thucDungRows);
 

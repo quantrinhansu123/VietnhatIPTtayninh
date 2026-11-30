@@ -1304,6 +1304,8 @@ function BbMachineOrderPrintSheet({
     closingQty: line.tonCuoiQty ?? 0,
     cutLoiKg: line.cutLoiKg ?? 0,
     cutLoiQty: line.cutLoiQty ?? 0,
+    cutLoiDetails: line.cutLoiDetails ?? [],
+    cutLoiUnallocated: line.cutLoiUnallocated ?? null,
     damagedQty: line.loiHongQty ?? 0,
     usageQty: resolveBbThucDungUsageQty(line),
     varianceQty: resolveBbThucDungChenhLechQty(line),
@@ -2030,6 +2032,19 @@ function BbMachineOrderPrintSheet({
                             <br />
                             ( {printNumber(row.cutLoiQty, 2)} )
                           </>
+                        ) : null}
+                        {row.cutLoiDetails.length > 0 ? (
+                          <span style={{ display: 'block', fontSize: '0.8em', fontWeight: 'normal' }}>
+                            {row.cutLoiDetails
+                              .map(d => `${d.code} ${d.kg > 0 ? '+' : ''}${printNumber(d.kg, 2)}kg`)
+                              .join('; ')}
+                          </span>
+                        ) : null}
+                        {row.cutLoiUnallocated ? (
+                          <span style={{ display: 'block', fontSize: '0.8em', fontWeight: 'normal' }}>
+                            * chưa phân bổ: {printNumber(row.cutLoiUnallocated.kg, 2)}kg
+                            {row.cutLoiUnallocated.qty ? ` (${printNumber(row.cutLoiUnallocated.qty, 2)})` : ''}
+                          </span>
                         ) : null}
                       </td>
                       <td className="shift-summary-print-num">

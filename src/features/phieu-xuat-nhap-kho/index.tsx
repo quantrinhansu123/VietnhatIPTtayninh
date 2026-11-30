@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { formatNumber, formatMoney, formatPercent, parseMoneyInput, parsePercentInput, sanitizeMoneyInput } from '../../utils';
 import { machineSlipCodeToken, warehouseSlipCodeGroupPrefix } from '../../utils/warehouseSlipCode';
+import { formatFractionalQty, formatRollQty, parseRollQty, rollQtyAtLeast, rollQtyExceeds } from '../../utils/rollFraction';
 import {
   DEFAULT_WAREHOUSE_OUTBOUND_ACCOUNTING,
   downloadWarehouseOutboundAccountingExcel,
@@ -506,8 +507,15 @@ function sumWarehouseRollQuantity(rows: Array<{ quantity: number; unit?: string 
   return total;
 }
 
-function formatWarehouseRollTotal(total: number): string {
+/** Số cuộn lịch sử: kho thành phẩm hiện phần lẻ dạng phân số (2+1/3); kho khác giữ định dạng số cũ. */
+function formatRollCountDisplay(value: number, finishedGoods: boolean): string {
+  return (finishedGoods ? formatFractionalQty(Math.round(value * 10000) / 10000) : null) ?? formatNumber(value, Number.isInteger(value) ? 0 : 2);
+}
+
+function formatWarehouseRollTotal(total: number, finishedGoods = false): string {
   if (!(total > 0)) return '0 cuộn';
+  const fractional = finishedGoods ? formatFractionalQty(Math.round(total * 10000) / 10000) : null;
+  if (fractional) return `${fractional} cuộn`;
   const rounded = Math.round(total * 100) / 100;
   const digits = Number.isInteger(rounded) ? 0 : 2;
   return `${formatNumber(rounded, digits)} cuộn`;
@@ -3019,19 +3027,19 @@ export function WarehouseSlipPanel({
     const key = normalizeMaterialCodeKey(bag.code);
     extraBagQtyByCode.set(key, (extraBagQtyByCode.get(key) || 0) + (Number(bag.quantity) || 0));
   }
+  const selectedShippingOrderCode = shippingOrdersForDate.find(order => order.id === shippingOrderId)?.ma_lenh || '';
+  const previouslyExported = normalizeExportedProductQty(resolveExportedByOrderCode(exportedByOrder, selectedShippingOrderCode));
   const shippingOrderScanRows = shippingOrderItems.map(item => {
     const key = normalizeMaterialCodeKey(item.code);
     return {
       ...item,
       scanned: (savedQtyByOrderCode.get(key) || 0) + (pendingQtyByOrderCode.get(key) || 0) + (extraBagQtyByCode.get(key) || 0),
+      exported: previouslyExported[key] || 0,
       pending: 0
     };
   });
-  const shippingOrderScanShort = shippingOrderScanRows.filter(item => item.scanned < item.qty);
-  const shippingOrderScanOver = shippingOrderScanRows.filter(item => item.scanned + item.pending > item.qty);
-  const blockShortShippingExport =
-    slipType === 'xuat' && warehouseKind === 'san_pham' && Boolean(shippingOrderId) && shippingOrderScanShort.length > 0;
-  const selectedShippingOrderCode = shippingOrdersForDate.find(order => order.id === shippingOrderId)?.ma_lenh || '';
+  const shippingOrderScanShort = shippingOrderScanRows.filter(item => !rollQtyAtLeast(item.exported + item.scanned, item.qty));
+  const shippingOrderScanOver = shippingOrderScanRows.filter(item => rollQtyExceeds(item.exported + item.scanned + item.pending, item.qty));
   // Gắn lệnh xuất hàng vào ghi chú phiếu để biết lệnh nào đã xuất đủ.
   const noteWithoutOrderTag = note.replace(/\s*\[LXH:[^\]]+\]/gi, '').trim();
   const noteWithOrderTag =
@@ -4111,7 +4119,7 @@ export function WarehouseSlipPanel({
     }
     if (blockOverShippingExport) {
       const over = shippingOrderScanOver
-        .map(item => `${item.code}: ${formatNumber(item.scanned + item.pending, 3)}/${formatNumber(item.qty, 3)}`)
+        .map(item => `${item.code}: ${formatNumber(item.exported + item.scanned + item.pending, 3)}/${formatNumber(item.qty, 3)}`)
         .join('; ');
       const message = `Quét vượt số lượng lệnh xuất, không thể lưu đợt. Hãy xóa bớt mã đã quét. ${over}`;
       setFormError(message);
@@ -4125,14 +4133,17 @@ export function WarehouseSlipPanel({
     try {
       const candidates = [...new Map(
         pendingScannedProductDetails.map(detail => {
-          const qty = parsePercentInput(detail.quantity);
+          // Xuất TP: số lượng sai định dạng/≤0/>1 cuộn trên 1 QR → NaN để chặn (không tự đổi thành 1).
+          const qty = slipType === 'xuat' && warehouseKind === 'san_pham'
+            ? parseRollQty(detail.quantity, /[_+]/.test(detail.fullCode.slice(1)) ? 1 : Number.MAX_SAFE_INTEGER)
+            : parsePercentInput(detail.quantity);
           return [
             normalizeMaterialCodeKey(detail.fullCode),
             {
               fullCode: detail.fullCode,
               name: detail.name,
               unit: detail.unit,
-              so_luong: Number.isFinite(qty) && qty > 0 ? qty : 1
+              so_luong: slipType === 'xuat' ? qty : Number.isFinite(qty) && qty > 0 ? qty : 1
             }
           ] as const;
         })
@@ -4151,7 +4162,7 @@ export function WarehouseSlipPanel({
         }
       }
       if (slipType === 'xuat' && candidates.some(item => !(item.so_luong > 0))) {
-        const message = 'Số lượng xuất phải lớn hơn 0 (vd 1, 0.5, 1/2, 1/3).';
+        const message = 'Số lượng xuất mỗi mã QR phải trong khoảng lớn hơn 0 đến 1 cuộn (vd 1, 1/2, 1/3, 1/4, 1/5, 0,25). Kiểm tra các ô số lượng đang báo đỏ.';
         setFormError(message);
         showAppToast(message, 'error');
         return;
@@ -4264,12 +4275,8 @@ export function WarehouseSlipPanel({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (blockShortShippingExport) {
-      const missing = shippingOrderScanShort
-        .map(item => `${item.code}: đã quét ${formatNumber(item.scanned, 0)}/${formatNumber(item.qty, 0)}`)
-        .join('; ');
-      setFormError(showSaveFailure(`Chưa quét đủ số lượng lệnh xuất. ${missing}`));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (blockOverShippingExport) {
+      setFormError(showSaveFailure('Số lượng đã xuất và đang quét vượt số lượng lệnh xuất.'));
       return;
     }
     const scannedCodeKeys = new Set(
@@ -4704,8 +4711,8 @@ export function WarehouseSlipPanel({
       {shippingOrderId ? (
         <p className="rounded-lg bg-zinc-100 px-2.5 py-1.5 text-sm font-black text-zinc-950">
           Số lượng lệnh xuất: {formatNumber(shippingOrderQtyTotal, Number.isInteger(shippingOrderQtyTotal) ? 0 : 2)}
-          {blockShortShippingExport
-            ? ` · Chưa đủ, còn thiếu ${formatNumber(shippingOrderScanShort.reduce((sum, item) => sum + (item.qty - item.scanned), 0), 0)}`
+          {shippingOrderScanShort.length > 0
+            ? ` · Chưa đủ, còn thiếu ${formatRollQty(Math.round(shippingOrderScanShort.reduce((sum, item) => sum + (item.qty - item.exported - item.scanned), 0) * 10000) / 10000)}`
             : ''}
         </p>
       ) : null}
@@ -4734,8 +4741,8 @@ export function WarehouseSlipPanel({
               </tr>
             ) : (
               shippingOrderScanRows.map(item => {
-                const enough = item.scanned >= item.qty;
-                const over = item.scanned + item.pending > item.qty;
+                const enough = rollQtyAtLeast(item.exported + item.scanned, item.qty);
+                const over = rollQtyExceeds(item.exported + item.scanned + item.pending, item.qty);
                 return (
                   <tr key={item.code} className="border-t border-zinc-100">
                     <td className="px-2 py-2 text-center font-bold break-all text-zinc-800">{item.code}</td>
@@ -4744,7 +4751,7 @@ export function WarehouseSlipPanel({
                       {formatNumber(item.qty, Number.isInteger(item.qty) ? 0 : 2)}
                     </td>
                     <td className={`px-1 py-2 text-center font-bold tabular-nums sm:px-2 ${over ? 'text-rose-700' : enough ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {formatNumber(item.scanned, Number.isInteger(item.scanned) ? 0 : 2)}
+                      {formatRollQty(Math.round(item.scanned * 10000) / 10000)}
                       {over ? <span className="block text-[10px] font-semibold leading-tight sm:inline sm:ml-1 sm:text-xs">(vượt)</span> : null}
                     </td>
                   </tr>
@@ -5911,8 +5918,8 @@ export function WarehouseSlipPanel({
             <button
               type="button"
               onClick={() => void handleSave(false)}
-              disabled={isSaving || blockShortShippingExport}
-              title={blockShortShippingExport ? 'Chưa quét đủ số lượng lệnh xuất, chưa thể xuất' : undefined}
+              disabled={isSaving || blockOverShippingExport}
+              title={blockOverShippingExport ? "Vuot so luong lenh xuat" : undefined}
               className="flex h-11 items-center gap-1.5 rounded-xl bg-[#ef1b2d] px-5 text-xs font-extrabold text-white transition hover:bg-[#b30d1c] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -6090,22 +6097,22 @@ export function WarehouseSlipPanel({
                                   value={detail.quantity}
                                   onChange={event => updateScannedProductQuantity(detail.fullCode, event.target.value)}
                                   disabled={isSaving}
-                                  inputMode="decimal"
+                                  inputMode="text"
                                   autoComplete="off"
-                                  placeholder="0.5"
-                                  className="h-8 w-full rounded-md border border-zinc-200 bg-white px-2 text-center text-xs font-bold text-zinc-800 outline-none focus:border-[#ef1b2d] focus:ring-2 focus:ring-red-500/10 disabled:opacity-60"
-                                  title="Gõ số thập phân (0.5, 0,25) hoặc phân số (1/2, 1/3)"
+                                  placeholder="1/4"
+                                  aria-invalid={!Number.isFinite(parseRollQty(detail.quantity, /[_+]/.test(detail.fullCode.slice(1)) ? 1 : Number.MAX_SAFE_INTEGER))}
+                                  className={`h-8 w-full rounded-md border bg-white px-2 text-center text-xs font-bold text-zinc-800 outline-none focus:ring-2 focus:ring-red-500/10 disabled:opacity-60 ${Number.isFinite(parseRollQty(detail.quantity, /[_+]/.test(detail.fullCode.slice(1)) ? 1 : Number.MAX_SAFE_INTEGER)) ? 'border-zinc-200 focus:border-[#ef1b2d]' : 'border-rose-400 bg-rose-50 text-rose-700'}`}
+                                  title="Phân số cuộn tùy ý a/b (1/4, 1/5, 2/7…) hoặc số thập phân (0,25); tối đa 1 cuộn mỗi mã QR"
                                 />
                                 <div className="flex flex-wrap justify-center gap-0.5">
-                                  {(['1', '0.5', '1/2', '1/3'] as const).map(preset => (
+                                  {(['1', '1/2', '1/3', '1/4', '1/5'] as const).map(preset => (
                                     <button
                                       key={preset}
                                       type="button"
                                       disabled={isSaving}
                                       onClick={() => updateScannedProductQuantity(detail.fullCode, preset)}
                                       className={`rounded border px-1.5 py-0.5 text-[9px] font-extrabold transition disabled:opacity-50 ${
-                                        detail.quantity.trim() === preset ||
-                                        (preset === '0.5' && ['0.5', '0,5'].includes(detail.quantity.trim()))
+                                        detail.quantity.trim() === preset
                                           ? 'border-[#ef1b2d] bg-red-50 text-[#ef1b2d]'
                                           : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50'
                                       }`}
@@ -7609,7 +7616,7 @@ export function WarehouseHistoryPanel({
               {isActive ? (
                 (() => {
                   const totals = typeTotals[tab.key];
-                  const rollsText = formatNumber(totals?.rolls ?? 0, Number.isInteger(totals?.rolls ?? 0) ? 0 : 2);
+                  const rollsText = formatRollCountDisplay(totals?.rolls ?? 0, isFinishedGoodsHistory);
                   return (
                     <span
                       className="ml-auto flex shrink-0 flex-col items-end rounded-lg bg-white px-2.5 py-1 leading-tight text-[#ef1b2d] ring-1 ring-red-200"
@@ -7741,7 +7748,7 @@ export function WarehouseHistoryPanel({
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex items-baseline gap-1.5 rounded-xl bg-sky-50 px-3 py-1.5 ring-1 ring-sky-200">
             <span className="font-mono text-xl font-black tabular-nums text-sky-950">
-              {isLoading ? '…' : formatWarehouseRollTotal(productRollSummary.total)}
+              {isLoading ? '…' : formatWarehouseRollTotal(productRollSummary.total, isFinishedGoodsHistory)}
             </span>
           </div>
           <div className="min-w-0">
@@ -8019,7 +8026,7 @@ export function WarehouseHistoryPanel({
                 ? historyOrdersLoading
                   ? 'Đang tải lệnh xuất…'
                   : `${outboundOrderDailySummary.orderCount} lệnh · SL lệnh ${formatNumber(outboundOrderDailySummary.orderQty, Number.isInteger(outboundOrderDailySummary.orderQty) ? 0 : 2)} · Đã xuất ${formatNumber(outboundOrderDailySummary.exportedQty, Number.isInteger(outboundOrderDailySummary.exportedQty) ? 0 : 2)}`
-                : `${dailySummary.rows.length} ngày · ${dailySummary.slipCount} phiếu · ${formatWarehouseRollTotal(dailySummary.rolls)}`}
+                : `${dailySummary.rows.length} ngày · ${dailySummary.slipCount} phiếu · ${formatWarehouseRollTotal(dailySummary.rolls, isFinishedGoodsHistory)}`}
             </p>
           </div>
           <div className="w-full min-w-0 overflow-x-auto">
@@ -8133,7 +8140,7 @@ export function WarehouseHistoryPanel({
                       </td>
                       <td className="px-2 py-2 text-center font-bold tabular-nums">{row.slipCount}</td>
                       <td className="px-2 py-2 text-center font-bold tabular-nums">
-                        {formatNumber(row.rolls, Number.isInteger(row.rolls) ? 0 : 2)}
+                        {formatRollCountDisplay(row.rolls, isFinishedGoodsHistory)}
                       </td>
                       <td className="px-2 py-2 text-center font-black tabular-nums">
                         {formatNumber(row.total, Number.isInteger(row.total) ? 0 : 2)}
@@ -8153,7 +8160,7 @@ export function WarehouseHistoryPanel({
                       </td>
                       <td className="px-2 py-2 text-center font-black tabular-nums text-zinc-950">{dailySummary.slipCount}</td>
                       <td className="px-2 py-2 text-center font-black tabular-nums text-zinc-950">
-                        {formatNumber(dailySummary.rolls, Number.isInteger(dailySummary.rolls) ? 0 : 2)}
+                        {formatRollCountDisplay(dailySummary.rolls, isFinishedGoodsHistory)}
                       </td>
                       <td className="px-2 py-2 text-center font-black tabular-nums text-zinc-950">
                         {formatNumber(dailySummary.total, Number.isInteger(dailySummary.total) ? 0 : 2)}
@@ -8172,7 +8179,7 @@ export function WarehouseHistoryPanel({
           <div className="border-b border-zinc-200 bg-zinc-50 px-4 py-3">
             <h2 className="text-sm font-black text-zinc-950">Tổng hợp theo Mã SP</h2>
             <p className="text-[11px] font-semibold text-zinc-500">
-              {productRollSummary.rows.length} mã · {formatWarehouseRollTotal(productRollSummary.total)}
+              {productRollSummary.rows.length} mã · {formatWarehouseRollTotal(productRollSummary.total, isFinishedGoodsHistory)}
             </p>
           </div>
           <div className="w-full min-w-0 overflow-x-hidden">
@@ -8201,7 +8208,7 @@ export function WarehouseHistoryPanel({
                         {row.name || '—'}
                       </div>
                     </td>
-                    <td className="px-1 py-2 text-center font-bold tabular-nums">{formatNumber(row.rolls, Number.isInteger(row.rolls) ? 0 : 2)}</td>
+                    <td className="px-1 py-2 text-center font-bold tabular-nums">{formatRollCountDisplay(row.rolls, isFinishedGoodsHistory)}</td>
                   </tr>
                 ))}
                 {productRollSummary.rows.length === 0 ? (
@@ -8354,7 +8361,7 @@ export function WarehouseHistoryPanel({
                       <td className="py-2 pr-3 text-center font-bold text-zinc-500">{index + 1}</td>
                       <td className="py-2 pr-3 font-bold text-zinc-900">{row.itemCode}</td>
                       <td className="py-2 pr-3 text-zinc-700">{row.itemName || '-'}</td>
-                      <td className="py-2 pr-3 font-mono font-bold text-zinc-800">{formatNumber(row.quantity, 2)}</td>
+                      <td className="py-2 pr-3 font-mono font-bold text-zinc-800">{(row.warehouseKind === 'san_pham' ? formatFractionalQty(row.quantity) : null) ?? formatNumber(row.quantity, 2)}</td>
                       <td className="py-2 pr-3 text-zinc-700">{row.unit}</td>
                       <td className="py-2 pr-3 text-right font-mono font-bold text-emerald-800">
                         {formatWarehouseWeightKg(resolveWarehouseRowWeightKg(row))}

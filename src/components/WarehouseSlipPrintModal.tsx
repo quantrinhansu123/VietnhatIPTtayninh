@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loader2, Printer, X } from 'lucide-react';
 import { PRINT_COMPANY_NAME, COMPANY_BRANCH_NAME, vietNhatLogoUrl } from './layout/constants';
 import { formatMoney, formatNumber } from '../utils';
+import { formatFractionalQty } from '../utils/rollFraction';
 import { formatVietnameseMoneyWords } from '../utils/vietnameseMoneyWords';
 import { isWarehouseKgUnit } from '../utils/warehouseWeight';
 import { waitForPrintImagesReady } from '../utils/printReady';
@@ -744,7 +745,7 @@ export function WarehouseSlipPrintSheet({ data }: { data: WarehouseSlipPrintData
                     <td>{line.code || '-'}</td>
                     <td className="warehouse-slip-print-name">{line.name || '-'}</td>
                     <td className="warehouse-slip-print-center">{line.unit || '-'}</td>
-                    <td className="warehouse-slip-print-right">{formatNumber(line.quantity, 2)}</td>
+                    <td className="warehouse-slip-print-right">{(printData.warehouseKind === 'san_pham' ? formatFractionalQty(line.quantity) : null) ?? formatNumber(line.quantity, 2)}</td>
                   </tr>
                 ))}
               </tbody>

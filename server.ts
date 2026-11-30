@@ -11,6 +11,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { ProductionReport } from './src/types';
 import { machineSlipCodeToken } from './src/utils/warehouseSlipCode';
 import { isCloudinaryUploadUrl } from './src/utils/cloudinaryUrl';
+import { validateExportItemQty } from './src/utils/rollFraction';
 import { normalizeStaffViewPermissions } from './src/features/nhan-su/menuViews';
 import { normalizeAssignablePositions } from './src/features/cai-dat-thoi-gian/staffAssignments';
 import { productionOrderMachineMatches } from './src/features/lenh-sx/machineFilter';
@@ -14554,6 +14555,14 @@ export function createApp() {
           donVi: String((raw as any).don_vi ?? (raw as any).unit ?? '').trim(),
           soLuong: parseItemQty(raw, 1)
         };
+        // Xuất TP: SL phải hợp lệ (không âm thầm đổi thành 1); mã tem QR (có hậu tố) tối đa 1 cuộn.
+        if (loaiPhieu === 'xuat') {
+          const check = validateExportItemQty((raw as any).so_luong ?? (raw as any).soLuong ?? (raw as any).quantity, fullCode);
+          if (!check.ok) {
+            return res.status(400).json({ error: `Số lượng mã ${fullCode} không hợp lệ (phải > 0; mã QR tối đa 1 cuộn, dạng 1/4, 0,25...).`, invalidQuantityCodes: [fullCode] });
+          }
+          item.soLuong = check.value;
+        }
         if (allowDuplicate) {
           duplicateItems.push(item);
           continue;

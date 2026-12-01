@@ -632,7 +632,7 @@ export default function App() {
         <div className="mx-auto flex min-h-0 w-full max-w-none flex-1 flex-col overflow-hidden bg-white shadow-[var(--shadow-card)]">
 
         {/* Brand Header — logo + trigger Drawer + offline pill */}
-        <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white px-3 md:px-5 h-14 md:h-16 pt-safe shrink-0 flex items-center gap-2" style={{ boxShadow: 'var(--shadow-soft)', backgroundColor: '#ffffff' }}>
+        <header className="sticky top-0 z-0 border-b border-slate-200/80 bg-white px-3 md:px-5 h-14 md:h-16 pt-safe shrink-0 flex items-center gap-2" style={{ boxShadow: 'var(--shadow-soft)', backgroundColor: '#ffffff' }}>
           <button
             type="button"
             onClick={() => setQuickNavOpen(true)}

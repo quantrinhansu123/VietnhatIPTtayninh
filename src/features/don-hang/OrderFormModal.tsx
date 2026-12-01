@@ -64,6 +64,8 @@ export function OrderFormModal({
   const [isLoadingLookups, setIsLoadingLookups] = useState(false);
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  // Nhiều KH có thể trùng tên khác mã → nhớ KH vừa chọn để ô hiển thị đúng mã.
+  const [pickedCustomer, setPickedCustomer] = useState<CustomerOption | null>(null);
   const [productOptions, setProductOptions] = useState<OrderProductOption[]>([]);
 
   useEffect(() => {
@@ -338,10 +340,16 @@ export function OrderFormModal({
               <span className="text-xs font-black uppercase tracking-wider text-zinc-500">
                 Khách hàng{orderForm.orderType === 'Đơn sản xuất' ? '' : ' *'}
               </span>
-              <SimpleSelect
+              <SearchableSelect
                 value={orderForm.customer}
                 onChange={customer => setOrderForm(prev => ({ ...prev, customer }))}
                 options={customerOptions}
+                onSelectOption={item => setPickedCustomer(item as CustomerOption | null)}
+                resolveSelectedItem={(opts, val) =>
+                  pickedCustomer && pickedCustomer.name === val
+                    ? pickedCustomer
+                    : (opts as CustomerOption[]).find(o => o.name === val) ?? null
+                }
                 placeholder="Gõ mã hoặc tên khách hàng"
                 isLoading={isLoadingLookups}
                 getValue={item => (item as CustomerOption).name}

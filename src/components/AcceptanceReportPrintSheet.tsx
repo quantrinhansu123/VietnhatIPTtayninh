@@ -464,10 +464,10 @@ export function buildAcceptancePrintSlips(reports: AcceptanceReportSource[]): Ac
     if (!acc.ma_may && report.ma_may) acc.ma_may = report.ma_may;
     if (!acc.ten_may && report.ten_may) acc.ten_may = report.ten_may;
 
-    // Thành phẩm/Gia công → bảng I; chỉ tab Hàng lỗi hỏng (SP lỗi) → bảng II.
+    // Thành phẩm/Gia công → bảng I; SP lỗi và SP rác → bảng II.
     const bucket = isAcceptanceThanhPhamLoai(report.loai_vat_tu)
       ? acc.thanhPham
-      : isAcceptanceHangLoiHongTabLoai(report.loai_vat_tu)
+      : isAcceptanceHangLoiHongLoai(report.loai_vat_tu)
         ? acc.hangLoiHong
         : null;
     if (!bucket) return;
@@ -659,9 +659,9 @@ export function AcceptanceReportPrintSheet({
   const totalVtPhuKg = sumRows(row => row.vtPhuKg);
   const totalDiffKg = Math.round((totalRollKg - totalDmRollKg) * 100) / 100;
   const totalDiffPct = totalDmRollKg > 0 ? (totalDiffKg / totalDmRollKg) * 100 : null;
-  // Bảng II: chỉ dòng tab Hàng lỗi hỏng (SP lỗi) trên báo cáo sản lượng, gom vào 5 nhóm cố định.
+  // Bảng II: dòng SP lỗi và SP rác trên báo cáo sản lượng.
   const defectLines = slip.hangLoiHongLines.filter(line =>
-    isAcceptanceHangLoiHongTabLoai(line.loai_vat_tu)
+    isAcceptanceHangLoiHongLoai(line.loai_vat_tu)
   );
   const defectGroupKg = DEFECT_GROUPS.map(() => 0);
   let defectTotalKg = 0;

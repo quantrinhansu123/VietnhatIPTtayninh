@@ -1,5 +1,7 @@
 # bao_cao_nghiem_thu
 
+Mẫu in Nhật ký sản xuất kiêm phiếu giao nhận sản phẩm: bảng II lấy cả SP lỗi và SP rác theo ngày · ca · máy.
+
 | **Bảng** | `bao_cao_nghiem_thu` |
 | **Tab** | `acceptance-report`, `acceptance-report-list` |
 | **SQL** | `supabase-bao-cao-nghiem-thu.sql` |

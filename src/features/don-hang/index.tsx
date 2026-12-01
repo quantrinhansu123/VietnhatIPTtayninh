@@ -481,6 +481,9 @@ export function OrdersPanel({
   const [actionMessage, setActionMessage] = useState('');
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  // 2 KH trùng tên khác mã: dùng khóa mã+tên cho ô chọn; đơn vẫn lưu tên.
+  const [pickedCustomer, setPickedCustomer] = useState<CustomerOption | null>(null);
+  const customerKey = (c: CustomerOption) => `${c.code}||${c.name}`;
   const [productOptions, setProductOptions] = useState<OrderProductOption[]>([]);
   /** Danh mục SP để tìm đơn theo tên khi dòng đơn chỉ lưu mã SP. */
   const [productCatalog, setProductCatalog] = useState<OrderProductOption[]>([]);
@@ -502,6 +505,15 @@ export function OrdersPanel({
   };
   const [lookupError, setLookupError] = useState('');
   const [orderForm, setOrderForm] = useState<OrderFormState>(emptyOrderForm);
+  const customerSelectValue = (() => {
+    const name = orderForm.customer;
+    if (!name) return "";
+    const match =
+      pickedCustomer && pickedCustomer.name === name
+        ? pickedCustomer
+        : customerOptions.find(o => o.name === name);
+    return match ? customerKey(match) : name;
+  })();
 
   const loadOrders = async () => {
     setIsLoadingOrders(true);
@@ -1045,13 +1057,17 @@ export function OrdersPanel({
               </label>
               <label className="space-y-1.5">
                 <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Khách hàng *</span>
-                <SimpleSelect
-                  value={orderForm.customer}
-                  onChange={customer => setOrderForm(prev => ({ ...prev, customer }))}
+                <SearchableSelect
+                  value={customerSelectValue}
+                  onChange={key => {
+                    const picked = customerOptions.find(o => customerKey(o) === key);
+                    setPickedCustomer(picked ?? null);
+                    setOrderForm(prev => ({ ...prev, customer: picked ? picked.name : key }));
+                  }}
                   options={customerOptions}
                   placeholder="Gõ mã hoặc tên khách hàng"
                   isLoading={isLoadingLookups}
-                  getValue={item => (item as CustomerOption).name}
+                  getValue={item => customerKey(item as CustomerOption)}
                   getLabel={item => {
                     const customer = item as CustomerOption;
                     return customer.code ? `${customer.code} · ${customer.name}` : customer.name;

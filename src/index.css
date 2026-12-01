@@ -725,11 +725,12 @@ input[type="number"] {
 }
 
 /* Scrollbar ẩn mặc định, chỉ hiện khi hover vào vùng cuộn */
+/* Giữ độ rộng thanh cuộn cố định (chỉ đổi màu) — bật/tắt width khi hover làm bảng giật/chập khi mở menu 3 chấm. */
 .hover-scrollbar {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 .hover-scrollbar:hover {
-  scrollbar-width: thin;
   scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
 }
 .hover-scrollbar::-webkit-scrollbar {

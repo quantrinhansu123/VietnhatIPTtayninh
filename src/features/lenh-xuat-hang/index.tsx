@@ -378,6 +378,9 @@ function normalizeVehicles(data: unknown): VehicleOption[] {
   return [...byPlate.values()].sort((a, b) => a.plate.localeCompare(b.plate, 'vi'));
 }
 
+// Khóa duy nhất mã+tên: nhiều KH trùng tên khác mã không được lẫn nhau.
+const customerKey = (c: { code: string; name: string }) => `${c.code}||${c.name}`;
+
 function normalizeCustomerDetails(data: unknown): CustomerDetail[] {
   if (!data || typeof data !== 'object') return [];
   const customers = (data as { customers?: unknown }).customers;
@@ -889,6 +892,7 @@ export function ShippingOrdersPanel({
 
   const selectCustomer = (groupId: string, customerName: string) => {
     const customer =
+      customers.find(item => customerKey(item) === customerName) ||
       customers.find(item => item.name === customerName || item.code === customerName || item.id === customerName) ||
       null;
     const deliveryAddress = customer
@@ -1713,11 +1717,16 @@ export function ShippingOrdersPanel({
                           Khách hàng *
                         </span>
                         <SearchableSelect
-                          value={group.ten_khach_hang}
+                          value={(() => {
+                            const key = customerKey({ code: group.ma_khach_hang, name: group.ten_khach_hang });
+                            return group.ma_khach_hang && customers.some(item => customerKey(item) === key)
+                              ? key
+                              : group.ten_khach_hang;
+                          })()}
                           options={customers}
                           onChange={value => selectCustomer(group.id, value)}
                           placeholder="Chọn khách"
-                          getValue={item => (item as CustomerDetail).name}
+                          getValue={item => customerKey(item as CustomerDetail)}
                           getLabel={item => {
                             const customer = item as CustomerDetail;
                             return customer.code ? `${customer.code} · ${customer.name}` : customer.name;

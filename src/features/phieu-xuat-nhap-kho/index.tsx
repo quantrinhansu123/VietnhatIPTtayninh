@@ -4753,11 +4753,6 @@ export function WarehouseSlipPanel({
                     <td className={`px-1 py-2 text-center font-bold tabular-nums sm:px-2 ${over ? 'text-rose-700' : enough ? 'text-emerald-700' : 'text-rose-700'}`}>
                       {formatRollQty(Math.round(item.scanned * 10000) / 10000)}
                       {over ? <span className="block text-[10px] font-semibold leading-tight sm:inline sm:ml-1 sm:text-xs">(vượt)</span> : null}
-                      {item.exported > 0 ? (
-                        <span className="block text-[10px] font-semibold leading-tight text-zinc-500">
-                          Đã xuất trước: {formatRollQty(Math.round(item.exported * 10000) / 10000)}
-                        </span>
-                      ) : null}
                     </td>
                   </tr>
                 );

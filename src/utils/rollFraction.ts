@@ -20,8 +20,9 @@ export function parseRollQty(text: unknown, max = 1): number {
   if (fraction) {
     const den = Number(fraction[2]);
     value = den > 0 ? Number(fraction[1]) / den : NaN;
-  } else if (/^\d+(?:[.,]\d{1,4})?$/.test(cleaned)) {
-    value = Number(cleaned.replace(',', '.'));
+  } else if (/^\d+(?:[.,]\d+)?$/.test(cleaned)) {
+    // UI gửi 2/3 dạng số 0.6666666666666666 → nhận mọi độ dài thập phân, làm tròn 4 chữ số.
+    value = roundRollQty(Number(cleaned.replace(',', '.')));
   }
   if (!Number.isFinite(value) || value < ROLL_QTY_MIN - 1e-12 || value > max + 1e-9) return NaN;
   return value;

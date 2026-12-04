@@ -3048,6 +3048,9 @@ export function WarehouseSlipPanel({
       : note.trim();
   const blockOverShippingExport =
     slipType === 'xuat' && warehouseKind === 'san_pham' && Boolean(shippingOrderId) && shippingOrderScanOver.length > 0;
+  // Lưu phiếu xuất TP theo lệnh chỉ khi đã xuất đủ (Lưu đợt vẫn cho lưu từng phần).
+  const blockShortShippingExport =
+    slipType === 'xuat' && warehouseKind === 'san_pham' && Boolean(shippingOrderId) && shippingOrderScanShort.length > 0;
   const productDetailSlipCode = String(editSlipCode || newSlipCode || '').trim();
 
   useEffect(() => {
@@ -4277,6 +4280,14 @@ export function WarehouseSlipPanel({
     }
     if (blockOverShippingExport) {
       setFormError(showSaveFailure('Số lượng đã xuất và đang quét vượt số lượng lệnh xuất.'));
+      return;
+    }
+    if (blockShortShippingExport) {
+      const short = shippingOrderScanShort
+        .map(item => `${item.code}: ${formatRollQty(Math.round((item.exported + item.scanned) * 10000) / 10000)}/${formatRollQty(item.qty)}`)
+        .join('; ');
+      setFormError(showSaveFailure(`Chưa đủ số lượng theo lệnh xuất hàng, không thể lưu phiếu. ${short}`));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     const scannedCodeKeys = new Set(
@@ -5918,8 +5929,8 @@ export function WarehouseSlipPanel({
             <button
               type="button"
               onClick={() => void handleSave(false)}
-              disabled={isSaving || blockOverShippingExport}
-              title={blockOverShippingExport ? "Vuot so luong lenh xuat" : undefined}
+              disabled={isSaving || blockOverShippingExport || blockShortShippingExport}
+              title={blockOverShippingExport ? 'Vượt số lượng lệnh xuất' : blockShortShippingExport ? 'Chưa đủ số lượng theo lệnh xuất' : undefined}
               className="flex h-11 items-center gap-1.5 rounded-xl bg-[#ef1b2d] px-5 text-xs font-extrabold text-white transition hover:bg-[#b30d1c] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

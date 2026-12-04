@@ -8003,17 +8003,6 @@ export function WarehouseHistoryPanel({
                             <button type="button" onClick={() => handlePrintSlipByCode(slip.slipCode, true)} title="In phiếu" className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-[#ef1b2d] transition hover:bg-red-50">
                               <Printer className="h-4 w-4" />
                             </button>
-                            {canDelete ? (
-                              <button
-                                type="button"
-                                onClick={() => void handleDeleteSlip(slip.slipCode, slip.lines.length)}
-                                disabled={isDeleting || isBulkDeleting}
-                                title="Xóa phiếu"
-                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                              </button>
-                            ) : null}
                           </div>
                         </RowActionsMenu>
                       </div>

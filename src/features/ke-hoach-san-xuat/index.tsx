@@ -7621,7 +7621,7 @@ export function EditProductionOrderModal({
         productLines.length > 0
           ? productLines.map((product, index) => ({
               key: `edit-${row.id}-${index}`,
-              orderRef: row.orderRef === '-' ? '' : row.orderRef,
+              orderRef: mergeProductionOrderRefs(product.orderRef || '') || mergeProductionOrderRefs(row.orderRef),
               productCode: product.productCode === '-' ? '' : product.productCode,
               productName: product.productName === '-' ? '' : product.productName,
               quantity: product.quantity === '-' ? '' : product.quantity,
@@ -7818,21 +7818,16 @@ export function EditProductionOrderModal({
   if (!open || !row) return null;
 
   const handleSubmit = async () => {
-    const filledLines = mergeProductionOrderEntryLinesByProductCode(
-      form.entryLines.filter(line => line.orderRef.trim() && line.productCode.trim())
-    );
-
     if (!form.startDate.trim()) {
       setFormError('Vui lòng chọn Ngày.');
       return;
     }
 
-    if (filledLines.length === 0) {
-      setFormError('Vui lòng thêm ít nhất một dòng đơn hàng và mã hàng.');
-      return;
-    }
-
-    for (const line of filledLines) {
+    for (const [index, line] of form.entryLines.entries()) {
+      if (!line.orderRef.trim() || !line.productCode.trim()) {
+        setFormError(`Vui lòng chọn mã đơn và mã hàng cho dòng ${index + 1}, hoặc xóa dòng nếu không dùng.`);
+        return;
+      }
       const quantity = Number(line.quantity);
       const productName = line.productName || line.productCode;
       if (!Number.isFinite(quantity) || quantity <= 0) {
@@ -7841,6 +7836,7 @@ export function EditProductionOrderModal({
       }
     }
 
+    const filledLines = mergeProductionOrderEntryLinesByProductCode(form.entryLines);
     setIsSaving(true);
     setFormError('');
 
@@ -7888,12 +7884,6 @@ export function EditProductionOrderModal({
             Đóng
           </button>
         </div>
-
-        {formError && (
-          <div className="mx-4 mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold leading-5 text-rose-700">
-            {formError}
-          </div>
-        )}
 
         <div className="grid grid-cols-2 gap-3 p-4">
           <label className="space-y-1.5">
@@ -8142,6 +8132,11 @@ export function EditProductionOrderModal({
           </div>
         </div>
 
+        {formError && (
+          <div role="alert" className="mx-4 mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold leading-5 text-rose-700">
+            {formError}
+          </div>
+        )}
         <div className="flex justify-end gap-2 border-t border-zinc-100 px-4 py-3">
           <button
             type="button"

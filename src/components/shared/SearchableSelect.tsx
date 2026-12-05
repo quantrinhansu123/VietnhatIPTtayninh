@@ -130,8 +130,6 @@ export function SearchableSelect({
   const [query, setQuery] = useState(selectedLabel);
   const [open, setOpen] = useState(false);
   const [pendingMulti, setPendingMulti] = useState<string[]>(selectedValues);
-  const pendingMultiRef = useRef(pendingMulti);
-  pendingMultiRef.current = pendingMulti;
 
   useEffect(() => {
     if (!open) {
@@ -228,70 +226,54 @@ export function SearchableSelect({
     );
   };
 
-  const suppressBlurRef = useRef(false);
-
   const handleBlur = () => {
-    window.setTimeout(() => {
-      if (suppressBlurRef.current) {
-        suppressBlurRef.current = false;
-        return;
-      }
+    if (!open) return;
 
-      if (multiSelect) {
-        commitMultiValues(pendingMultiRef.current);
-        return;
-      }
+    if (multiSelect) {
+      commitMultiValues(pendingMulti);
+      return;
+    }
 
-      const normalized = query.trim().toLowerCase();
-      if (!normalized) {
-        if (allowEmpty) {
-          // Không xóa giá trị đang chọn khi blur ô trống (tránh nhảy số/SL khi click dòng khác).
-          if (!value) {
-            commitValue('', null);
-          } else {
-            setQuery(selectedLabel);
-            setOpen(false);
-          }
-        } else {
-          setQuery(selectedLabel);
-          setOpen(false);
-        }
-        return;
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) {
+      if (allowEmpty && !value) {
+        commitValue('', null);
+      } else {
+        setQuery(selectedLabel);
+        setOpen(false);
       }
+      return;
+    }
 
-      const exactValue = options.find(item => getValue(item).toLowerCase() === normalized);
-      if (exactValue) {
-        commitValue(getValue(exactValue), exactValue);
-        return;
-      }
+    const exactValue = options.find(item => getValue(item).toLowerCase() === normalized);
+    if (exactValue) {
+      commitValue(getValue(exactValue), exactValue);
+      return;
+    }
 
-      const exactLabel = options.find(item => getLabel(item).toLowerCase() === normalized);
-      if (exactLabel) {
-        commitValue(getValue(exactLabel), exactLabel);
-        return;
-      }
+    const exactLabel = options.find(item => getLabel(item).toLowerCase() === normalized);
+    if (exactLabel) {
+      commitValue(getValue(exactLabel), exactLabel);
+      return;
+    }
 
-      if (resolveSelectedItem) {
-        const resolved = resolveSelectedItem(options, normalized);
-        if (resolved) {
-          commitValue(getValue(resolved), resolved);
-          return;
-        }
-      }
+    const resolved = resolveSelectedItem?.(options, normalized);
+    if (resolved) {
+      commitValue(getValue(resolved), resolved);
+      return;
+    }
 
-      if (allowCustomValue) {
-        commitValue(query, null);
-        return;
-      }
+    if (allowCustomValue) {
+      commitValue(query, null);
+      return;
+    }
 
-      if (filteredOptions.length === 1) {
-        commitValue(getValue(filteredOptions[0]), filteredOptions[0]);
-        return;
-      }
-
+    if (filteredOptions.length === 1) {
+      commitValue(getValue(filteredOptions[0]), filteredOptions[0]);
+    } else {
       setQuery(selectedLabel);
       setOpen(false);
-    }, 150);
+    }
   };
 
   const isDisabled = Boolean(disabled || isLoading);
@@ -418,10 +400,6 @@ export function SearchableSelect({
   const dropdownPanelClass =
     'fixed z-[300] max-h-52 overflow-y-auto rounded-lg border border-zinc-200 bg-white shadow-lg';
 
-  const keepFocusForSelection = () => {
-    suppressBlurRef.current = true;
-  };
-
   const queryTrimmed = query.trim();
   const hasExactQueryMatch = useMemo(() => {
     if (!queryTrimmed) return false;
@@ -545,7 +523,7 @@ export function SearchableSelect({
 
     if (filteredOptions.length > 0 || (allowCustomValue && queryTrimmed && !hasExactQueryMatch) || multiSelect) {
       return createPortal(
-        <div ref={menuRef} className={dropdownPanelClass} style={menuStyle} onMouseDown={keepFocusForSelection}>
+        <div ref={menuRef} className={dropdownPanelClass} style={menuStyle}>
           {allowEmpty && !query.trim() && !multiSelect && (
             <button
               type="button"
@@ -638,7 +616,7 @@ export function SearchableSelect({
     }
 
     return createPortal(
-      <div ref={menuRef} className={dropdownPanelClass} style={menuStyle} onMouseDown={keepFocusForSelection}>
+      <div ref={menuRef} className={dropdownPanelClass} style={menuStyle}>
         <div className="px-3 py-2 text-xs font-semibold text-zinc-500">
           {isLoading
             ? 'Đang tải...'

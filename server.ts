@@ -9162,27 +9162,37 @@ async function enrichProductionOrdersWithDong(
     .filter(Boolean);
   if (ids.length === 0) return orders;
 
-  const { data, error } = await supabase
-    .from(SUPABASE_PRODUCTION_ORDER_LINES_TABLE)
-    .select('*')
-    .in('lenh_sx_id', ids)
-    .order('stt', { ascending: true });
-  if (error) {
-    if (!isMissingTableError(error)) {
-      console.error('Supabase lenh_sx_dong enrich error:', error);
-    }
-    return orders;
-  }
-  if (!Array.isArray(data) || data.length === 0) return orders;
-
   const byLenh = new Map<string, Record<string, unknown>[]>();
-  for (const row of data) {
-    const record = row as Record<string, unknown>;
-    const lenhId = String(record.lenh_sx_id ?? '').trim();
-    if (!lenhId) continue;
-    const list = byLenh.get(lenhId) || [];
-    list.push(record);
-    byLenh.set(lenhId, list);
+  // Chia nhóm UUID để URL truy vấn không vượt giới hạn HTTP.
+  const idBatchSize = 200;
+  const pageSize = 1000;
+  for (let start = 0; start < ids.length; start += idBatchSize) {
+    const idBatch = ids.slice(start, start + idBatchSize);
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from(SUPABASE_PRODUCTION_ORDER_LINES_TABLE)
+        .select('*')
+        .in('lenh_sx_id', idBatch)
+        .order('stt', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) {
+        if (!isMissingTableError(error)) {
+          console.error('Supabase lenh_sx_dong enrich error:', error);
+        }
+        return orders;
+      }
+
+      const page = (data || []) as Record<string, unknown>[];
+      for (const record of page) {
+        const lenhId = String(record.lenh_sx_id ?? '').trim();
+        if (!lenhId) continue;
+        const list = byLenh.get(lenhId) || [];
+        list.push(record);
+        byLenh.set(lenhId, list);
+      }
+      if (page.length < pageSize) break;
+    }
   }
 
   return orders.map(order => {

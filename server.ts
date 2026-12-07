@@ -157,17 +157,6 @@ let khoNvlLightCache: { at: number; payload: { materials: unknown[]; total: numb
 function invalidateKhoNvlLightCache() {
   khoNvlLightCache = null;
 }
-/** Cache đọc ngắn cho các GET kho nặng (lich-su, tong-hop, lenh-xuat-da-xuat); xóa hết khi có request ghi. */
-const KHO_READ_CACHE_TTL_MS = 15_000;
-const khoReadCache = new Map<string, { at: number; payload: unknown }>();
-function khoReadCacheGet(key: string): unknown {
-  const hit = khoReadCache.get(key);
-  return hit && Date.now() - hit.at < KHO_READ_CACHE_TTL_MS ? hit.payload : undefined;
-}
-function khoReadCacheSet(key: string, payload: unknown) {
-  if (khoReadCache.size >= 10) khoReadCache.delete(khoReadCache.keys().next().value as string);
-  khoReadCache.set(key, { at: Date.now(), payload });
-}
 /** Đọc hết một truy vấn phân trang: trang đầu lấy tổng (count exact) rồi các trang còn lại chạy song song. build() phải trả query đã .select(cols, { count: 'exact' }) và có .order() ổn định. */
 async function fetchAllPagesParallel(build: (withCount: boolean) => any, pageSize = 1000, concurrency = 6): Promise<any[]> {
   const first = await build(true).range(0, pageSize - 1);
@@ -9763,13 +9752,6 @@ const ENFORCE_IMPORTED_BEFORE_EXPORT = false;
 export function createApp() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
-  app.use('/api', (req, res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
-      khoReadCache.clear();
-      res.on('finish', () => khoReadCache.clear());
-    }
-    next();
-  });
   app.use((req, res, next) => {
     if (req.body) req.body = canonicalizeMaterialCodePayload(req.body);
     const originalJson = res.json.bind(res);
@@ -13444,11 +13426,6 @@ export function createApp() {
       // buildMaterialMovementTotals() (quét toàn bộ phiếu nhập/xuất — tốn ~8s mỗi lần).
       const light = _req.query.light === '1';
       const fresh = _req.query.fresh === '1';
-      const nvlCacheKey = 'kho-nvl:' + _req.originalUrl;
-      if (!light && !fresh) {
-        const nvlCached = khoReadCacheGet(nvlCacheKey);
-        if (nvlCached) return res.json(nvlCached);
-      }
       if (
         light &&
         !fresh &&
@@ -13534,8 +13511,6 @@ export function createApp() {
       };
       if (light) {
         khoNvlLightCache = { at: Date.now(), payload: { ...payload, light: true } };
-      } else {
-        khoReadCacheSet(nvlCacheKey, payload);
       }
 
       return res.json(payload);
@@ -13872,9 +13847,6 @@ export function createApp() {
     }
 
     try {
-      const lichSuCacheKey = 'lich-su:' + req.originalUrl;
-      const lichSuCached = khoReadCacheGet(lichSuCacheKey);
-      if (lichSuCached) return res.json(lichSuCached);
       const slipCode = String(req.query.ma_phieu ?? req.query.slipCode ?? '').trim();
       const rawType = String(req.query.loai ?? req.query.loai_phieu ?? '').trim().toLowerCase();
       const slipType = rawType === 'nhap' || rawType === 'xuat'
@@ -14052,9 +14024,7 @@ export function createApp() {
           }
         }
       }
-      const lichSuPayload = { movements, total: movements.length, source: 'supabase', db: SUPABASE_KHO_DB_LABEL };
-      khoReadCacheSet(lichSuCacheKey, lichSuPayload);
-      return res.json(lichSuPayload);
+      return res.json({ movements, total: movements.length, source: 'supabase', db: SUPABASE_KHO_DB_LABEL });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải lịch sử xuất nhập kho.' });
     }
@@ -14561,9 +14531,6 @@ export function createApp() {
     const khoDb = supabaseKho;
     if (!khoDb) return res.json({ exported: {} });
     try {
-      const cacheKey = 'lenh-xuat-da-xuat';
-      const cached = khoReadCacheGet(cacheKey);
-      if (cached) return res.json(cached);
       const { data: slips, error } = await khoDb
         .from('phieu_xuat')
         .select('ma_phieu, ghi_chu')
@@ -14611,7 +14578,6 @@ export function createApp() {
           }
         }
       }
-      khoReadCacheSet(cacheKey, { exported });
       return res.json({ exported });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải số lượng đã xuất theo lệnh.' });
@@ -21143,18 +21109,21 @@ export function createApp() {
    * từ mã gốc trước dấu `_`, kể cả khi RPC cũ chưa xử lý được khoảng trắng/case.
    */
   async function enrichProductTonKhoRows(
-    rows: TonKhoGopRow[],
+    rowsPromise: Promise<TonKhoGopRow[]>,
     tenKho: string | null = null
   ): Promise<TonKhoGopRow[]> {
-    if (!supabase) return rows;
+    if (!supabase) return rowsPromise;
 
-    const catalogRows = await loadAllTonKhoRows((from, to) => {
-      let query = supabase!
-        .from(SUPABASE_PRODUCTS_TABLE)
-        .select('ma_sp, ten_sp, don_vi, ten_kho, ton_dau_ky');
-      if (tenKho) query = query.eq('ten_kho', tenKho);
-      return query.range(from, to);
-    });
+    const [rows, catalogRows] = await Promise.all([
+      rowsPromise,
+      loadAllTonKhoRows((from, to) => {
+        let query = supabase!
+          .from(SUPABASE_PRODUCTS_TABLE)
+          .select('ma_sp, ten_sp, don_vi, ten_kho, ton_dau_ky');
+        if (tenKho) query = query.eq('ten_kho', tenKho);
+        return query.range(from, to);
+      })
+    ]);
     const catalogByCode = new Map<string, Record<string, unknown>>();
     catalogRows.forEach(record => {
       const key = normalizeTonKhoCatalogCode(record.ma_sp);
@@ -21284,8 +21253,8 @@ export function createApp() {
     }
     if (loaiKho === 'san_pham') {
       try {
-        const rows = await loadTonKhoSanPhamFromKho(tenKho, tuNgay, denNgay);
-        return { data: await enrichProductTonKhoRows(rows, tenKho), error: null };
+        const rowsPromise = loadTonKhoSanPhamFromKho(tenKho, tuNgay, denNgay);
+        return { data: await enrichProductTonKhoRows(rowsPromise, tenKho), error: null };
       } catch (err: any) {
         return { data: null, error: { message: err?.message || 'Không thể tính tồn thành phẩm từ nhập/xuất kho.' } as any };
       }
@@ -21396,9 +21365,6 @@ export function createApp() {
     }
 
     try {
-      const tongHopCacheKey = 'tong-hop:' + req.originalUrl;
-      const tongHopCached = khoReadCacheGet(tongHopCacheKey);
-      if (tongHopCached) return res.json(tongHopCached);
       const tenKho = String(req.query.ten_kho ?? req.query.tenKho ?? '').trim() || null;
       const tuNgay = parseWarehouseSlipDate(req.query.from ?? req.query.tu_ngay);
       const denNgay = parseWarehouseSlipDate(req.query.to ?? req.query.den_ngay);
@@ -21430,9 +21396,7 @@ export function createApp() {
             ? Number(row.ton_dau_ky) || Number(row.nhap_trong_ky) || Number(row.xuat_trong_ky) || Number(row.ton_cuoi_ky)
             : Number(row.ton_cuoi_ky) > 0
       );
-      const tongHopPayload = { records, total: records.length, source: 'supabase' };
-      khoReadCacheSet(tongHopCacheKey, tongHopPayload);
-      return res.json(tongHopPayload);
+      return res.json({ records, total: records.length, source: 'supabase' });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải bảng tổng hợp tồn kho.' });
     }
@@ -21455,10 +21419,6 @@ export function createApp() {
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-      const ksCacheKey = 'kiem-soat-ton:' + req.originalUrl;
-      const ksCached = khoReadCacheGet(ksCacheKey);
-      if (ksCached) return res.json(ksCached);
-
       const stockPromise = loadTonKhoGop(loaiKho, tenKho, null, today);
       // Phiếu treo chạy song song với tính tồn và đọc ngưỡng.
       const treoPromise = (async () => {
@@ -21480,29 +21440,31 @@ export function createApp() {
         }
         return treo;
       })();
-      const stock = await stockPromise;
+      // Ngưỡng tồn tối thiểu nằm trên danh mục; thiếu cột (chưa chạy SQL) thì coi như chưa đặt ngưỡng.
+      const catalog = kiemSoatTonCatalogTable(loaiKho);
+      const thresholdsPromise = fetchAllPagesParallel(
+        withCount => supabase.from(catalog.table).select(`${catalog.code}, so_luong_ton_toi_thieu`, withCount ? { count: 'exact' } : undefined).order(catalog.code),
+        1000
+      );
+      const [stockResult, thresholdsResult] = await Promise.allSettled([stockPromise, thresholdsPromise]);
+      if (stockResult.status === 'rejected') throw stockResult.reason;
+      const stock = stockResult.value;
       if (stock.error) {
         return res.status(500).json({ error: stock.error.message || 'Không thể tính tồn kho.' });
       }
       const balances = groupTonKhoRowsByPrefix(Array.isArray(stock.data) ? (stock.data as TonKhoGopRow[]) : []);
 
-      // Ngưỡng tồn tối thiểu nằm trên danh mục; thiếu cột (chưa chạy SQL) thì coi như chưa đặt ngưỡng.
-      const catalog = kiemSoatTonCatalogTable(loaiKho);
       const minByCode = new Map<string, number | null>();
       let thresholdColumnMissing = false;
-      try {
-        const catalogRows = await fetchAllPagesParallel(
-          withCount => supabase.from(catalog.table).select(`${catalog.code}, so_luong_ton_toi_thieu`, withCount ? { count: 'exact' } : undefined).order(catalog.code),
-          1000
-        );
-        for (const row of catalogRows as Array<Record<string, unknown>>) {
+      if (thresholdsResult.status === 'fulfilled') {
+        for (const row of thresholdsResult.value as Array<Record<string, unknown>>) {
           const key = normalizeTonKhoCatalogCode(row[catalog.code]);
           const min = row.so_luong_ton_toi_thieu;
           if (key) minByCode.set(key, min === null || min === undefined || min === '' ? null : Number(min));
         }
-      } catch (error) {
-        if (isMissingColumnError(error as { message?: string; code?: string })) thresholdColumnMissing = true;
-        else throw error;
+      } else {
+        if (isMissingColumnError(thresholdsResult.reason)) thresholdColumnMissing = true;
+        else throw thresholdsResult.reason;
       }
 
       const round3 = (n: number) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -21539,9 +21501,7 @@ export function createApp() {
 
       const treo = await treoPromise;
 
-      const ksPayload = { items, summary, treo, thresholdColumnMissing, ngay: today, source: 'supabase' };
-      khoReadCacheSet(ksCacheKey, ksPayload);
-      return res.json(ksPayload);
+      return res.json({ items, summary, treo, thresholdColumnMissing, ngay: today, source: 'supabase' });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải kiểm soát tồn.' });
     }

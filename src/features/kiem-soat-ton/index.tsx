@@ -93,9 +93,6 @@ type DetailPayload = {
   days: DetailDay[];
 };
 
-// Giữ kết quả đã tải theo (loại kho, kho) trong phiên: bấm lại tab hiện ngay, dữ liệu mới thay vào sau.
-const controlDataCache = new Map<string, ControlData>();
-const controlDataKey = (loai: string, kho: string) => `${loai}|${kho}`;
 function parseControlData(json: any): ControlData {
   return {
     items: Array.isArray(json.items) ? json.items : [],
@@ -192,14 +189,7 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const cacheKey = controlDataKey(loaiKho, tenKho);
-    const cachedData = controlDataCache.get(cacheKey);
-    if (cachedData) {
-      setData(cachedData);
-      setIsLoading(false);
-    } else {
-      setIsLoading(true);
-    }
+    setIsLoading(true);
     setError('');
     const params = new URLSearchParams({ loai_kho: loaiKho });
     if (tenKho) params.set('ten_kho', tenKho);
@@ -208,23 +198,10 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
         const response = await fetch(`/api/kiem-soat-ton?${params.toString()}`, { signal: controller.signal });
         const json = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(json.error || 'Không thể tải dữ liệu kiểm soát tồn.');
-        const parsed = parseControlData(json);
-        controlDataCache.set(cacheKey, parsed);
-        setData(parsed);
-        // Tải sẵn tab còn lại (khi chưa có) để bấm sang là hiện ngay.
-        const otherLoai = loaiKho === 'nvl' ? 'san_pham' : 'nvl';
-        const otherKey = controlDataKey(otherLoai, tenKho);
-        if (!controlDataCache.has(otherKey)) {
-          const otherParams = new URLSearchParams({ loai_kho: otherLoai });
-          if (tenKho) otherParams.set('ten_kho', tenKho);
-          void fetch(`/api/kiem-soat-ton?${otherParams.toString()}`)
-            .then(r => (r.ok ? r.json() : null))
-            .then(other => { if (other && !controlDataCache.has(otherKey)) controlDataCache.set(otherKey, parseControlData(other)); })
-            .catch(() => undefined);
-        }
+        setData(parseControlData(json));
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!cachedData) setData({ items: [], summary: EMPTY_SUMMARY, treo: [] });
+        setData({ items: [], summary: EMPTY_SUMMARY, treo: [] });
         setError(err instanceof Error ? err.message : 'Không thể tải dữ liệu kiểm soát tồn.');
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);

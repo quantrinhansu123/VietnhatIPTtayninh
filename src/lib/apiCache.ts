@@ -1,7 +1,7 @@
 // Cache GET danh muc trong bo nho: gop request trung + TTL ngan, xoa het khi co ghi.
 // ponytail: TTL 60s toan cuc; nguoi dung khac sua danh muc thi toi da 60s sau moi thay. Can realtime thi dung Supabase realtime de clearApiCache().
 const TTL = 60_000;
-const CACHE_PREFIXES = ['/api/san-pham', '/api/danh-sach-may', '/api/cai-dat', '/api/kho-nvl', '/api/nhan-su', '/api/khach-hang', '/api/danh-sach-xe', '/api/quy-doi-vat-lieu'];
+const CACHE_PREFIXES = ['/api/san-pham', '/api/danh-sach-may', '/api/cai-dat', '/api/nhan-su', '/api/khach-hang', '/api/danh-sach-xe', '/api/quy-doi-vat-lieu'];
 
 const cache = new Map<string, { time: number; promise: Promise<Response> }>();
 export const clearApiCache = () => cache.clear();

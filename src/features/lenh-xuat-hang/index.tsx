@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
@@ -535,6 +535,8 @@ export function ShippingOrdersPanel({
       return full && order.trang_thai === 'Chờ xuất' ? { ...order, trang_thai: 'Đã xuất' } : order;
     });
 
+  const loadOrdersSeq = useRef(0);
+  const exportedRef = useRef<Record<string, Record<string, number>>>({});
   const loadOrders = async (from = dateFrom, to = dateTo) => {
     setIsLoading(true);
     setError('');
@@ -543,17 +545,24 @@ export function ShippingOrdersPanel({
       if (from.trim()) params.set('tu_ngay', from.trim());
       if (to.trim()) params.set('den_ngay', to.trim());
       const query = params.toString();
-      const [orderRes, exportedData] = await Promise.all([
-        fetch(`/api/lenh-xuat-hang${query ? `?${query}` : ''}`),
-        fetch('/api/kho/lenh-xuat-da-xuat')
-          .then(r => (r.ok ? r.json() : {}))
-          .catch(() => ({}))
-      ]);
-      const exported: Record<string, Record<string, number>> =
-        (exportedData as { exported?: Record<string, Record<string, number>> })?.exported || {};
+      const seq = ++loadOrdersSeq.current;
+      // Số "đã xuất" chậm hơn danh sách → hiện danh sách ngay, cập nhật trạng thái sau khi có số đã xuất.
+      const exportedPromise = fetch('/api/kho/lenh-xuat-da-xuat')
+        .then(r => (r.ok ? r.json() : {}))
+        .catch(() => ({}));
+      const orderRes = await fetch(`/api/lenh-xuat-hang${query ? `?${query}` : ''}`);
       const orderData = await orderRes.json().catch(() => ({}));
       if (!orderRes.ok) throw new Error(orderData.error || 'Không thể tải lệnh xuất hàng.');
-      setOrders(applyExportedStatus(normalizeShippingOrders(orderData), exported));
+      const normalizedOrders = normalizeShippingOrders(orderData);
+      if (seq !== loadOrdersSeq.current) return;
+      setOrders(normalizedOrders);
+      setIsLoading(false);
+      const exportedData = await exportedPromise;
+      if (seq !== loadOrdersSeq.current) return;
+      const exported: Record<string, Record<string, number>> =
+        (exportedData as { exported?: Record<string, Record<string, number>> })?.exported || {};
+      exportedRef.current = exported;
+      setOrders(applyExportedStatus(normalizedOrders, exported));
     } catch (loadError: unknown) {
       setOrders([]);
       setError(showSaveFailure(loadError, 'Không thể tải dữ liệu lệnh xuất hàng.'));
@@ -584,8 +593,32 @@ export function ShippingOrdersPanel({
     }
   };
 
-  const loadAll = async () => {
-    await Promise.all([loadOrders(dateFrom, dateTo), loadLookups()]);
+  // Sau thêm/sửa/hủy/xóa: cập nhật thẳng dòng trong danh sách bằng bản ghi server trả về, không tải lại cả danh sách.
+  const upsertOrderLocal = (raw: unknown): boolean => {
+    const [saved] = normalizeShippingOrders({ orders: [raw] });
+    if (!saved?.ma_lenh) return false;
+    const [withStatus] = applyExportedStatus([saved], exportedRef.current);
+    setOrders(prev => {
+      const index = prev.findIndex(o => (saved.id && o.id === saved.id) || o.ma_lenh === saved.ma_lenh);
+      if (index >= 0) {
+        const next = [...prev];
+        next[index] = withStatus;
+        return next;
+      }
+      if ((dateFrom && saved.ngay_xuat < dateFrom) || (dateTo && saved.ngay_xuat > dateTo)) return prev;
+      return [withStatus, ...prev];
+    });
+    return true;
+  };
+  const refreshVehiclesQuietly = () => {
+    void fetch('/api/danh-sach-xe')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => { if (data) setVehicles(normalizeVehicles(data)); })
+      .catch(() => undefined);
+  };
+  const afterOrderWrite = (savedOrder: unknown) => {
+    if (!savedOrder || !upsertOrderLocal(savedOrder)) void loadOrders(dateFrom, dateTo);
+    refreshVehiclesQuietly();
   };
 
   useEffect(() => {
@@ -623,7 +656,9 @@ export function ShippingOrdersPanel({
           .toLowerCase()
           .includes(q);
       return matchesDate && matchesStatus && matchesSearch;
-    });
+    })
+      // Mã lệnh từ cao xuống thấp; numeric để LXH1000 > LXH999 và LXH938B > LXH938A.
+      .sort((a, b) => String(b.ma_lenh || '').localeCompare(String(a.ma_lenh || ''), 'vi', { numeric: true }));
   }, [orders, searchText, selectedStatus, dateFrom, dateTo]);
 
   const visibleIds = useMemo(
@@ -1037,7 +1072,7 @@ export function ShippingOrdersPanel({
       }
       closeForm();
       setEditingId(null);
-      await loadAll();
+      afterOrderWrite((data as { order?: unknown }).order);
     } catch (saveError: unknown) {
       setError(showSaveFailure(saveError, 'Không thể lưu lệnh xuất hàng.'));
     } finally {
@@ -1072,7 +1107,7 @@ export function ShippingOrdersPanel({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(readApiErrorMessage(res, data, 'Không thể hủy lệnh xuất hàng.'));
       showAppToast(`Đã hủy ${order.ma_lenh}.`);
-      await loadAll();
+      afterOrderWrite((data as { order?: unknown }).order);
     } catch (cancelError: unknown) {
       setError(showSaveFailure(cancelError, 'Không thể hủy lệnh xuất hàng.'));
     }
@@ -1133,7 +1168,7 @@ export function ShippingOrdersPanel({
       } else {
         showAppToast(`Đã sao chép ${order.ma_lenh} thành ${savedCode}.`);
       }
-      await loadAll();
+      afterOrderWrite((data as { order?: unknown }).order);
     } catch (copyError: unknown) {
       setError(showSaveFailure(copyError, 'Không thể sao chép lệnh xuất hàng.'));
     } finally {
@@ -1149,7 +1184,7 @@ export function ShippingOrdersPanel({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(readApiErrorMessage(res, data, 'Không thể xóa lệnh xuất hàng.'));
       showAppToast(`Đã xóa ${order.ma_lenh}.`);
-      await loadAll();
+      setOrders(prev => prev.filter(o => o.id !== order.id));
     } catch (deleteError: unknown) {
       setError(showSaveFailure(deleteError, 'Không thể xóa lệnh xuất hàng.'));
     }

@@ -1,40 +1,17 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ProductionReport, ShiftInfo, ProductEntry, MaterialBatches, STANDARD_SHIFTS
 } from './types';
 import { computeReportMetrics, formatNumber } from './utils';
-import ShiftInfoForm from './components/ShiftInfoForm';
-import ProductEntryForm from './components/ProductEntryForm';
-import MaterialsForm from './components/MaterialsForm';
-import WasteForm from './components/WasteForm';
-import WeighingShiftSummary from './components/WeighingShiftSummary';
-import WeighingReportForm from './components/WeighingReportForm';
 import { DAMAGED_GOODS_SLIP_CONFIG } from './lib/weighingSlipConfig';
-import MixingReportListView from './components/MixingReportListView';
-import MachineNvlReportListView from './components/MachineNvlReportListView';
-import {
-  MaterialRequestListView,
-  type MaterialRequestRow
-} from './features/yeu-cau-xuat-vat-tu/MaterialRequestListView';
-import { YeuCauXuatVatTuPanel } from './features/yeu-cau-xuat-vat-tu';
-import AcceptanceReportForm, {
-  normalizeAcceptanceReports,
-  type AcceptanceReport,
-  type AcceptanceReportCreatePrefill
-} from './components/AcceptanceReportForm';
-import AcceptanceReportListView from './components/AcceptanceReportListView';
-import ControlBoardShiftSummaryTable from './components/ControlBoardShiftSummaryTable';
+import type { MaterialRequestRow } from './features/yeu-cau-xuat-vat-tu/MaterialRequestListView';
+import type { AcceptanceReport, AcceptanceReportCreatePrefill } from './components/AcceptanceReportForm';
 import { buildControlBoardShiftSummary, collectShiftSummaryStaffOptions, defaultShiftSummaryDateRange, type ShiftSummaryWarehouseMovement } from './utils/controlBoardShiftSummary';
 import { normalizeMachineNvlReports, type MachineNvlSavedReport } from './utils/machineNvlReports';
 import { getProductionShiftOptions, normalizeShiftSettings } from './utils/shiftSettings';
 import { normalizeMixingReport } from './lib/mixingReportModel';
 import type { MixingReport } from './components/MixingReportForm';
-import MachineDowntimeReportPanel from './components/MachineDowntimeReportPanel';
-import MachineDowntimeReportListView from './components/MachineDowntimeReportListView';
-import ShiftHandoverPanel from './components/ShiftHandoverPanel';
-import ShiftHandoverListView from './components/ShiftHandoverListView';
-import MachineRunLogPanel from './components/MachineRunLogPanel';
 import AppToastHost from './components/AppToastHost';
 import { AppTab, pathFromTab, tabFromPath, isWeighingListPath } from './routes';
 import {
@@ -42,9 +19,9 @@ import {
   Package, Cpu, Boxes, ClipboardList, X, LogOut
 } from 'lucide-react';
 
-import { readCachedReports, STORAGE_DRAFT_KEY, STORAGE_OFFLINE_KEY, STORAGE_REPORTS_CACHE_KEY, STORAGE_AUTH_KEY } from './features/_shared/storage';
+import { STORAGE_DRAFT_KEY, STORAGE_OFFLINE_KEY, STORAGE_AUTH_KEY } from './features/_shared/storage';
 import LoginPage, { grantResolvedAccess, type AuthUser } from './components/LoginPage';
-import appEmptyBgUrl from './assets/vietnhat-production-white.png';
+import appEmptyBgUrl from './assets/vietnhat-production-white.webp';
 import { vietNhatLogoUrl, PRINT_COMPANY_NAME } from './components/layout/constants';
 import { AccessControlProvider } from './app/accessControl';
 import { buildAllowedTabSet, hasFullMenuAccess } from './features/nhan-su/menuViews';
@@ -64,42 +41,76 @@ import {
   FACTORY_QUAN_DOC_MENU_ITEMS, FACTORY_QC_MENU_ITEMS, FACTORY_CONG_NHAN_MENU_ITEMS, FACTORY_KHO_MENU_ITEMS,
   getActivePageMeta
 } from './app/menus';
-import { BangGiaNvlPanel } from './features/bang-gia-nvl';
-import { ProductsPanel } from './features/san-pham';
-import { MachinesPanel } from './features/danh-sach-may';
-import { MaterialsInventoryPanel } from './features/kho-nvl';
-import { InventoryCatalogPanel } from './features/kho-hang';
-import { WarehouseSlipPanel, WarehouseHistoryPanel } from './features/phieu-xuat-nhap-kho';
-import { CustomersPanel } from './features/khach-hang';
-import { ShippingOrdersPanel } from './features/lenh-xuat-hang';
-import { SalesInvoicesPanel } from './features/phieu-ban-hang';
-import { OrdersPanel, OrderDetailPage } from './features/don-hang';
-import { ProductionOrdersPanel, ProductionOrderDetailPage } from './features/lenh-sx';
-import { ProductionPlanHistoryPanel } from './features/ke-hoach-san-xuat';
-import { SettingsPanel } from './features/cai-dat-thoi-gian';
-import { QuanTriDbPanel } from './features/quan-tri-db';
-import { DashboardWindow } from './features/dashboard';
-import { ControlBoardPanel } from './features/control-board';
-import { HumanResourcesPanel } from './features/nhan-su';
-import { VehiclesPanel } from './features/danh-sach-xe';
-import { CanTuDongPanel } from './features/can-tu-dong';
-import { CanTuDongEntryForm } from './features/can-tu-dong/entry-form';
-import { CanKiemKhoPilotPanel } from './features/can-tu-dong/pilot';
-import { KiemKhoPanel } from './features/kiem-kho';
-import { DoiSoatPanel } from './features/doi-soat';
-import { XuLyChenhLechPanel } from './features/xu-ly-chenh-lech';
-import { TonKhoPanel } from './features/ton-kho';
 import { SloganBanner } from './components/SloganBanner';
-import { KiemSoatTonPanel } from './features/kiem-soat-ton';
-import { QuanLyKhoPanel } from './features/quan-ly-kho';
-import { TraKhoNvlPanel } from './features/tra-kho-nvl';
-import { TimMaLoiPanel } from './features/tim-ma-loi';
-import { KiemDinhTemPanel } from './features/kiem-dinh-tem';
-import { MachineNvlReportPanel } from './features/bao-cao-may-nvl-ton';
-import { ReportFormsHub } from './features/report-forms';
-import { ReportListsHub } from './features/report-lists';
-import BaoCaoNgayPanel from './features/bao-cao-ngay';
-import { BieuDoThPanel } from './features/bieu-do-th';
+
+// Code-splitting: moi man hinh la 1 chunk rieng, chi tai khi mo.
+const ShiftInfoForm = lazy(() => import('./components/ShiftInfoForm'));
+const ProductEntryForm = lazy(() => import('./components/ProductEntryForm'));
+const MaterialsForm = lazy(() => import('./components/MaterialsForm'));
+const WasteForm = lazy(() => import('./components/WasteForm'));
+const WeighingShiftSummary = lazy(() => import('./components/WeighingShiftSummary'));
+const WeighingReportForm = lazy(() => import('./components/WeighingReportForm'));
+const MixingReportListView = lazy(() => import('./components/MixingReportListView'));
+const MachineNvlReportListView = lazy(() => import('./components/MachineNvlReportListView'));
+const AcceptanceReportListView = lazy(() => import('./components/AcceptanceReportListView'));
+const MachineDowntimeReportPanel = lazy(() => import('./components/MachineDowntimeReportPanel'));
+const MachineDowntimeReportListView = lazy(() => import('./components/MachineDowntimeReportListView'));
+const ShiftHandoverPanel = lazy(() => import('./components/ShiftHandoverPanel'));
+const ShiftHandoverListView = lazy(() => import('./components/ShiftHandoverListView'));
+const MachineRunLogPanel = lazy(() => import('./components/MachineRunLogPanel'));
+const MaterialRequestListView = lazy(() => import('./features/yeu-cau-xuat-vat-tu/MaterialRequestListView'));
+const AcceptanceReportForm = lazy(() => import('./components/AcceptanceReportForm'));
+const YeuCauXuatVatTuPanel = lazy(() => import('./features/yeu-cau-xuat-vat-tu').then(m => ({ default: m.YeuCauXuatVatTuPanel })));
+const BangGiaNvlPanel = lazy(() => import('./features/bang-gia-nvl').then(m => ({ default: m.BangGiaNvlPanel })));
+const ProductsPanel = lazy(() => import('./features/san-pham').then(m => ({ default: m.ProductsPanel })));
+const MachinesPanel = lazy(() => import('./features/danh-sach-may').then(m => ({ default: m.MachinesPanel })));
+const MaterialsInventoryPanel = lazy(() => import('./features/kho-nvl').then(m => ({ default: m.MaterialsInventoryPanel })));
+const InventoryCatalogPanel = lazy(() => import('./features/kho-hang').then(m => ({ default: m.InventoryCatalogPanel })));
+const CustomersPanel = lazy(() => import('./features/khach-hang').then(m => ({ default: m.CustomersPanel })));
+const ShippingOrdersPanel = lazy(() => import('./features/lenh-xuat-hang').then(m => ({ default: m.ShippingOrdersPanel })));
+const SalesInvoicesPanel = lazy(() => import('./features/phieu-ban-hang').then(m => ({ default: m.SalesInvoicesPanel })));
+const ProductionPlanHistoryPanel = lazy(() => import('./features/ke-hoach-san-xuat').then(m => ({ default: m.ProductionPlanHistoryPanel })));
+const SettingsPanel = lazy(() => import('./features/cai-dat-thoi-gian').then(m => ({ default: m.SettingsPanel })));
+const QuanTriDbPanel = lazy(() => import('./features/quan-tri-db').then(m => ({ default: m.QuanTriDbPanel })));
+const ControlBoardPanel = lazy(() => import('./features/control-board').then(m => ({ default: m.ControlBoardPanel })));
+const HumanResourcesPanel = lazy(() => import('./features/nhan-su').then(m => ({ default: m.HumanResourcesPanel })));
+const VehiclesPanel = lazy(() => import('./features/danh-sach-xe').then(m => ({ default: m.VehiclesPanel })));
+const CanTuDongPanel = lazy(() => import('./features/can-tu-dong').then(m => ({ default: m.CanTuDongPanel })));
+const CanTuDongEntryForm = lazy(() => import('./features/can-tu-dong/entry-form').then(m => ({ default: m.CanTuDongEntryForm })));
+const CanKiemKhoPilotPanel = lazy(() => import('./features/can-tu-dong/pilot').then(m => ({ default: m.CanKiemKhoPilotPanel })));
+const KiemKhoPanel = lazy(() => import('./features/kiem-kho').then(m => ({ default: m.KiemKhoPanel })));
+const DoiSoatPanel = lazy(() => import('./features/doi-soat').then(m => ({ default: m.DoiSoatPanel })));
+const XuLyChenhLechPanel = lazy(() => import('./features/xu-ly-chenh-lech').then(m => ({ default: m.XuLyChenhLechPanel })));
+const TonKhoPanel = lazy(() => import('./features/ton-kho').then(m => ({ default: m.TonKhoPanel })));
+const KiemSoatTonPanel = lazy(() => import('./features/kiem-soat-ton').then(m => ({ default: m.KiemSoatTonPanel })));
+const QuanLyKhoPanel = lazy(() => import('./features/quan-ly-kho').then(m => ({ default: m.QuanLyKhoPanel })));
+const TraKhoNvlPanel = lazy(() => import('./features/tra-kho-nvl').then(m => ({ default: m.TraKhoNvlPanel })));
+const TimMaLoiPanel = lazy(() => import('./features/tim-ma-loi').then(m => ({ default: m.TimMaLoiPanel })));
+const KiemDinhTemPanel = lazy(() => import('./features/kiem-dinh-tem').then(m => ({ default: m.KiemDinhTemPanel })));
+const MachineNvlReportPanel = lazy(() => import('./features/bao-cao-may-nvl-ton').then(m => ({ default: m.MachineNvlReportPanel })));
+const ReportFormsHub = lazy(() => import('./features/report-forms').then(m => ({ default: m.ReportFormsHub })));
+const ReportListsHub = lazy(() => import('./features/report-lists').then(m => ({ default: m.ReportListsHub })));
+const BieuDoThPanel = lazy(() => import('./features/bieu-do-th').then(m => ({ default: m.BieuDoThPanel })));
+const WarehouseSlipPanel = lazy(() => import('./features/phieu-xuat-nhap-kho').then(m => ({ default: m.WarehouseSlipPanel })));
+const WarehouseHistoryPanel = lazy(() => import('./features/phieu-xuat-nhap-kho').then(m => ({ default: m.WarehouseHistoryPanel })));
+const OrdersPanel = lazy(() => import('./features/don-hang').then(m => ({ default: m.OrdersPanel })));
+const OrderDetailPage = lazy(() => import('./features/don-hang').then(m => ({ default: m.OrderDetailPage })));
+const ProductionOrdersPanel = lazy(() => import('./features/lenh-sx').then(m => ({ default: m.ProductionOrdersPanel })));
+const ProductionOrderDetailPage = lazy(() => import('./features/lenh-sx').then(m => ({ default: m.ProductionOrderDetailPage })));
+const BaoCaoNgayPanel = lazy(() => import('./features/bao-cao-ngay'));
+
+const PageLoading = () => (
+  <div className="flex min-h-[40vh] items-center justify-center text-slate-400">
+    <Loader2 className="h-8 w-8 animate-spin" />
+  </div>
+);
+
+const loadWarehouse = () => import('./features/phieu-xuat-nhap-kho');
+const loadShipping = () => import('./features/lenh-xuat-hang');
+const loadOrders = () => import('./features/don-hang');
+const loadControlBoard = () => import('./features/control-board');
+const loadReportForms = () => import('./features/report-forms');
+const loadReportLists = () => import('./features/report-lists');
 
 const DEFAULT_REPORT: Omit<ProductionReport, 'id' | 'createdAt'> = {
   date: new Date().toISOString().split('T')[0],
@@ -176,6 +187,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authUser?.username, authUser?.id, authUser?.fullAccess]);
 
+  // Prefetch cac man hinh hay dung khi app ranh (khong prefetch o trang dang nhap).
+  useEffect(() => {
+    if (!authUser) return;
+    const idle: (cb: () => void) => unknown = window.requestIdleCallback ?? (cb => setTimeout(cb, 2000));
+    idle(() => {
+      [loadWarehouse, loadShipping, loadOrders, loadControlBoard, loadReportForms, loadReportLists].forEach(load => void load());
+    });
+  }, [Boolean(authUser)]);
+
   const [activeTab, setActiveTab] = useState<AppTab>(() => tabFromPath(window.location.pathname));
   const [locationPath, setLocationPath] = useState(() => {
     const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -189,11 +209,10 @@ export default function App() {
   const resolvedTab = useMemo(() => tabFromPath(locationPath), [locationPath]);
   const [currentStep, setCurrentStep] = useState<number>(1); // 1: Shift & Product, 2: Materials, 3: Waste & Submit
   const [reportForm, setReportForm] = useState<Omit<ProductionReport, 'id' | 'createdAt'>>(DEFAULT_REPORT);
-  const [reports, setReports] = useState<ProductionReport[]>(() => readCachedReports());
+  const [reports, setReports] = useState<ProductionReport[]>([]);
   
   // App states
   const [isSubmitLoading, setIsSubmitLoading] = useState(false);
-  const [isFetchLoading, setIsFetchLoading] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [notifications, setNotifications] = useState<{ id: string; text: string; type: 'success' | 'error' | 'warning' }[]>([]);
   const [offlineReports, setOfflineReports] = useState<ProductionReport[]>([]);
@@ -283,10 +302,6 @@ export default function App() {
 
     setActiveTab(nextTab);
     setLocationPath(path);
-
-    if (nextTab === 'dashboard-auto') {
-      fetchReports();
-    }
   };
 
   const goBack = (fallbackTab: AppTab) => {
@@ -323,40 +338,8 @@ export default function App() {
     navigateToTab(tab);
   };
 
-  // 1. Fetch reports from Server DB
-  const fetchReports = async () => {
-    setIsFetchLoading(true);
-    try {
-      const res = await fetch('/api/reports');
-      if (res.ok) {
-        const data = await res.json();
-        setReports(data);
-        localStorage.setItem(STORAGE_REPORTS_CACHE_KEY, JSON.stringify(data));
-      } else {
-        const cached = readCachedReports();
-        if (cached.length > 0) {
-          setReports(cached);
-        } else {
-          addNotification('Không thể lấy báo cáo từ máy chủ.', 'warning');
-        }
-      }
-    } catch (err) {
-      const cached = readCachedReports();
-      if (cached.length > 0) {
-        setReports(cached);
-        addNotification('Mất kết nối máy chủ. Đang hiển thị bản lưu thiết bị.', 'warning');
-      } else {
-        addNotification('Mất kết nối máy chủ dữ liệu. Kiểm tra sóng di động.', 'warning');
-      }
-    } finally {
-      setIsFetchLoading(false);
-    }
-  };
-
   // Sync / loading on mount
   useEffect(() => {
-    fetchReports();
-
     // Check navigator online status
     const handleOnline = () => {
       setIsOnline(true);
@@ -380,9 +363,6 @@ export default function App() {
       const tab = tabFromPath(path);
       setLocationPath(path);
       setActiveTab(tab);
-      if (tab === 'dashboard' || tab === 'dashboard-auto') {
-        fetchReports();
-      }
     };
     window.addEventListener('popstate', handlePopState);
 
@@ -525,8 +505,6 @@ export default function App() {
       setOfflineReports([]);
       localStorage.setItem(STORAGE_OFFLINE_KEY, '[]');
       addNotification('Đồng bộ dữ liệu nộp tạm thành công!', 'success');
-      // Reload main database
-      fetchReports();
     } catch (e) {
       console.error('Không thể tự động đồng bộ báo cáo ngoại tuyến:', e);
     }
@@ -840,6 +818,7 @@ export default function App() {
             }
           >
             <div className="min-w-0">
+          <Suspense fallback={<PageLoading />}>
           <AnimatePresence mode="wait">
             {activeTab === 'control-board' ? (
               <motion.div
@@ -1932,6 +1911,7 @@ export default function App() {
               </motion.div>
             )}
           </AnimatePresence>
+          </Suspense>
             </div>
             {activeTab !== 'menu' && activeTab !== 'machine-nvl-report' && activeTab !== 'orders' ? <SloganBanner variant="compact" /> : null}
           </div>

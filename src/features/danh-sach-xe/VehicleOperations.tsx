@@ -628,6 +628,17 @@ async function readJson(response: Response) {
   return data;
 }
 
+export function upsertVehicleRow<T extends { id: string }>(
+  rows: T[],
+  saved: T,
+  previousId = saved.id
+): T[] {
+  const index = rows.findIndex(row => row.id === previousId);
+  const target = index >= 0 ? index : rows.findIndex(row => row.id === saved.id);
+  if (target < 0) return [saved, ...rows];
+  return rows.map((row, i) => i === target ? saved : row);
+}
+
 function normalizeExpenses(data: unknown): VehicleExpense[] {
   const rows = data && typeof data === 'object' && Array.isArray((data as { rows?: unknown }).rows)
     ? (data as { rows: unknown[] }).rows
@@ -699,7 +710,7 @@ async function patchCustomerPaymentImage(
   id: string,
   image: { imageUrl: string; imagePublicId: string }
 ) {
-  await readJson(
+  return readJson(
     await fetch(`/api/thu-tien-khach-hang/${encodeURIComponent(id)}/anh`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -1135,6 +1146,37 @@ function deliveryRequestStatusColor(status: string): 'amber' | 'sky' | 'emerald'
   return 'zinc';
 }
 
+function normalizeDeliveryRequests(data: unknown): VehicleDeliveryRequest[] {
+  const rows = data && typeof data === 'object' && Array.isArray((data as { rows?: unknown }).rows)
+    ? (data as { rows: unknown[] }).rows
+    : [];
+  return rows
+    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+    .map(row => ({
+      id: text(row.id),
+      so_yeu_cau: text(row.so_yeu_cau),
+      ngay_yeu_cau: text(row.ngay_yeu_cau),
+      dia_diem_giao: text(row.dia_diem_giao),
+      hang_hoa: text(row.hang_hoa),
+      so_luong: numberValue(row.so_luong),
+      don_vi: text(row.don_vi),
+      xe_id: text(row.xe_id),
+      bien_so_xe: text(row.bien_so_xe),
+      ma_nhan_su: text(row.ma_nhan_su),
+      ten_tai_xe: text(row.ten_tai_xe),
+      trang_thai: text(row.trang_thai) || 'Chờ xuất hàng',
+      ghi_chu: text(row.ghi_chu),
+      ten_khach_hang: text(row.ten_khach_hang),
+      thu_tu_giao: numberValue(row.thu_tu_giao),
+      vi_do: row.vi_do === null || row.vi_do === undefined ? null : numberValue(row.vi_do),
+      kinh_do: row.kinh_do === null || row.kinh_do === undefined ? null : numberValue(row.kinh_do),
+      km_vietmap: numberValue(row.km_vietmap),
+      km_nhap_tay: row.km_nhap_tay === null || row.km_nhap_tay === undefined ? null : numberValue(row.km_nhap_tay),
+      km_chot: numberValue(row.km_chot),
+      km_luy_ke: numberValue(row.km_luy_ke)
+    }));
+}
+
 export function VehicleDeliveryRequestsView({
   vehicles,
   staff
@@ -1160,24 +1202,7 @@ export function VehicleDeliveryRequestsView({
         readJson(await fetch('/api/yeu-cau-xuat-hang-xe')),
         readJson(await fetch('/api/lenh-xuat-hang'))
       ]);
-      const source = Array.isArray(requestData.rows) ? requestData.rows : [];
-      setRows(source.map((row: Record<string, unknown>) => ({
-        id: text(row.id),
-        so_yeu_cau: text(row.so_yeu_cau),
-        ngay_yeu_cau: text(row.ngay_yeu_cau),
-        dia_diem_giao: text(row.dia_diem_giao),
-        hang_hoa: text(row.hang_hoa),
-        so_luong: numberValue(row.so_luong),
-        don_vi: text(row.don_vi),
-        xe_id: text(row.xe_id),
-        bien_so_xe: text(row.bien_so_xe),
-        ma_nhan_su: text(row.ma_nhan_su),
-        ten_tai_xe: text(row.ten_tai_xe),
-        trang_thai: text(row.trang_thai) || 'Chờ xuất hàng',
-        ghi_chu: text(row.ghi_chu),
-        ten_khach_hang: text(row.ten_khach_hang),
-        thu_tu_giao: numberValue(row.thu_tu_giao)
-      })));
+      setRows(normalizeDeliveryRequests(requestData));
       const shippingSource = Array.isArray(shippingData.orders) ? shippingData.orders : [];
       setShippingOrders(
         shippingSource.map((row: Record<string, unknown>) => ({
@@ -1240,7 +1265,8 @@ export function VehicleDeliveryRequestsView({
     if (!window.confirm(`Xóa yêu cầu "${row.so_yeu_cau}"?`)) return;
     try {
       await readJson(await fetch(`/api/yeu-cau-xuat-hang-xe/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa yêu cầu xuất hàng.');
     }
@@ -1319,7 +1345,16 @@ export function VehicleDeliveryRequestsView({
           staff={staff}
           shippingOrders={shippingOrders}
           onClose={() => setEditing(undefined)}
-          onSaved={async () => { setEditing(undefined); await loadRows(); }}
+          onSaved={async raw => {
+            setEditing(undefined);
+            const [saved] = normalizeDeliveryRequests({ rows: [raw] });
+            if (!saved?.id || !saved.so_yeu_cau || !saved.ngay_yeu_cau) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            setRows(prev => upsertVehicleRow(prev, saved, editing?.id));
+          }}
         />
       )}
     </>
@@ -1334,7 +1369,7 @@ function DeliveryRequestModal({
   staff: StaffOption[];
   shippingOrders: BusinessShippingOrder[];
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [selectedShippingOrderId, setSelectedShippingOrderId] = useState('');
   const [form, setForm] = useState<Omit<
@@ -1391,8 +1426,8 @@ function DeliveryRequestModal({
     setIsSaving(true); setError('');
     try {
       const endpoint = initial ? `/api/yeu-cau-xuat-hang-xe/${encodeURIComponent(initial.id)}` : '/api/yeu-cau-xuat-hang-xe';
-      await readJson(await fetch(endpoint, { method: initial ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) }));
-      await onSaved();
+      const data = await readJson(await fetch(endpoint, { method: initial ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) }));
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu yêu cầu xuất hàng.');
     } finally { setIsSaving(false); }
@@ -1521,7 +1556,8 @@ export function VehicleExpensesView({
     if (!window.confirm(`Xóa chi phí "${row.ten_chi_phi}"?`)) return;
     try {
       await readJson(await fetch(`/api/chi-phi-xe/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa chi phí xe.');
     }
@@ -1670,9 +1706,15 @@ export function VehicleExpensesView({
           staff={staff}
           currentUser={currentUser}
           onClose={() => setEditing(undefined)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setEditing(undefined);
-            await loadRows();
+            const [saved] = normalizeExpenses({ rows: [raw] });
+            if (!saved?.id || !saved.ngay_gio || !raw || typeof raw !== 'object' || !('so_tien' in raw)) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            setRows(prev => upsertVehicleRow(prev, saved, editing?.id));
           }}
         />
       )}
@@ -1693,7 +1735,7 @@ function ExpenseModal({
   staff: StaffOption[];
   currentUser?: { id: string; name: string } | null;
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<Omit<VehicleExpense, 'id'>>(() => ({
     ngay_gio: localDateTimeValue(initial?.ngay_gio),
@@ -1799,12 +1841,12 @@ function ExpenseModal({
     setError('');
     try {
       const endpoint = initial ? `/api/chi-phi-xe/${encodeURIComponent(initial.id)}` : '/api/chi-phi-xe';
-      await readJson(await fetch(endpoint, {
+      const data = await readJson(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, ngay_gio: apiDateTimeValue(form.ngay_gio) })
       }));
-      await onSaved();
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu chi phí xe.');
     } finally {
@@ -2002,7 +2044,8 @@ export function VehicleLogsView({
     if (!window.confirm(`Xóa nhật ký xe ${row.bien_so_xe}?`)) return;
     try {
       await readJson(await fetch(`/api/nhat-ky-xe/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa nhật ký xe.');
     }
@@ -2076,9 +2119,16 @@ export function VehicleLogsView({
           vehicles={vehicles}
           staff={staff}
           onClose={() => setEditing(undefined)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setEditing(undefined);
-            await loadRows();
+            const [saved] = normalizeLogs({ rows: [raw] });
+            if (!saved?.id || !saved.ngay_gio || !raw || typeof raw !== 'object' ||
+              !['tong_mat_hang', 'tong_doanh_thu', 'tong_chi_phi'].every(field => field in raw)) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            setRows(prev => upsertVehicleRow(prev, saved, editing?.id));
           }}
         />
       )}
@@ -2097,7 +2147,7 @@ function LogModal({
   vehicles: VehicleOption[];
   staff: StaffOption[];
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<Omit<VehicleLog, 'id'>>(() => {
     const base = emptyVehicleLogForm();
@@ -2196,12 +2246,12 @@ function LogModal({
     setError('');
     try {
       const endpoint = initial ? `/api/nhat-ky-xe/${encodeURIComponent(initial.id)}` : '/api/nhat-ky-xe';
-      await readJson(await fetch(endpoint, {
+      const data = await readJson(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, ngay_gio: apiDateTimeValue(form.ngay_gio) })
       }));
-      await onSaved();
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu nhật ký xe.');
     } finally {
@@ -2469,7 +2519,8 @@ export function VehicleKmLogsView({
     if (!window.confirm(`Xóa nhật ký KM của ${row.ten_lai_xe || row.bien_so_xe}?`)) return;
     try {
       await readJson(await fetch(`/api/nhat-ky-km-xe/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa nhật ký KM xe.');
     }
@@ -2599,9 +2650,15 @@ export function VehicleKmLogsView({
           vehicles={vehicles}
           staff={staff}
           onClose={() => setEditing(undefined)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setEditing(undefined);
-            await loadRows();
+            const [saved] = normalizeKmLogs({ rows: [raw] });
+            if (!saved?.id || !saved.ngay_gio_di || !raw || typeof raw !== 'object' || !('tong_km' in raw)) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            setRows(prev => upsertVehicleRow(prev, saved, editing?.id));
           }}
         />
       )}
@@ -2620,7 +2677,7 @@ function KmLogModal({
   vehicles: VehicleOption[];
   staff: StaffOption[];
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<Omit<VehicleKmLog, 'id'>>(() => {
     const base = emptyVehicleKmLogForm();
@@ -2692,7 +2749,7 @@ function KmLogModal({
     setError('');
     try {
       const endpoint = initial ? `/api/nhat-ky-km-xe/${encodeURIComponent(initial.id)}` : '/api/nhat-ky-km-xe';
-      await readJson(await fetch(endpoint, {
+      const data = await readJson(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -2701,7 +2758,7 @@ function KmLogModal({
           ngay_gio_ve: form.ngay_gio_ve ? apiDateTimeValue(form.ngay_gio_ve) : ''
         })
       }));
-      await onSaved();
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu nhật ký KM xe.');
     } finally {
@@ -2887,7 +2944,8 @@ export function CustomerPaymentsView({
     if (!window.confirm(`Xóa phiếu thu ${formatMoney(row.so_tien)} của ${row.ten_khach_hang}?`)) return;
     try {
       await readJson(await fetch(`/api/thu-tien-khach-hang/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa phiếu thu tiền khách hàng.');
     }
@@ -3020,12 +3078,25 @@ export function CustomerPaymentsView({
           staff={staff}
           customers={customers}
           onClose={() => setEditing(undefined)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setEditing(undefined);
-            await loadRows();
+            const [saved] = normalizeCustomerPayments({ rows: [raw] });
+            if (!saved?.id || !saved.ngay_thu || !raw || typeof raw !== 'object' || !('so_tien' in raw)) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            setRows(prev => upsertVehicleRow(prev, saved, editing?.id));
           }}
-          onImageSynced={() => {
-            void loadRows();
+          onImageSynced={raw => {
+            const [saved] = normalizeCustomerPayments({ rows: [raw] });
+            if (!saved?.id || !saved.anh_url) {
+              void loadRows();
+              return;
+            }
+            setRows(prev => prev.map(row => row.id === saved.id
+              ? { ...row, anh_url: saved.anh_url, anh_public_id: saved.anh_public_id }
+              : row));
           }}
         />
       )}
@@ -3047,8 +3118,8 @@ function CustomerPaymentModal({
   staff: StaffOption[];
   customers: CustomerOption[];
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
-  onImageSynced?: () => void;
+  onSaved: (raw: unknown) => void | Promise<void>;
+  onImageSynced?: (raw: unknown) => void;
 }) {
   const [form, setForm] = useState<Omit<CustomerPayment, 'id'>>(() => {
     const base = emptyCustomerPaymentForm();
@@ -3126,8 +3197,8 @@ function CustomerPaymentModal({
           const rowId = savedIdRef.current;
           if (rowId) {
             try {
-              await patchCustomerPaymentImage(rowId, uploaded);
-              onImageSynced?.();
+              const data = await patchCustomerPaymentImage(rowId, uploaded);
+              onImageSynced?.(data?.row);
             } catch {
               // Đồng bộ sau — không chặn form; lần tải lại sẽ thiếu ảnh nếu patch lỗi.
             }
@@ -3184,13 +3255,13 @@ function CustomerPaymentModal({
       if (rowId && pending && !remoteUrl) {
         void pending.promise
           .then(async uploaded => {
-            await patchCustomerPaymentImage(rowId, uploaded);
-            onImageSynced?.();
+            const data = await patchCustomerPaymentImage(rowId, uploaded);
+            onImageSynced?.(data?.row);
           })
           .catch(() => undefined);
       }
 
-      await onSaved();
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu phiếu thu tiền khách hàng.');
     } finally {
@@ -3379,31 +3450,10 @@ export function VehicleDeliveryRouteView() {
     setError('');
     try {
       const data = await readJson(await fetch('/api/yeu-cau-xuat-hang-xe'));
-      const source = Array.isArray(data.rows) ? data.rows : [];
-      const normalized = source.map((row: Record<string, unknown>) => ({
-        id: text(row.id),
-        so_yeu_cau: text(row.so_yeu_cau),
-        ngay_yeu_cau: text(row.ngay_yeu_cau).slice(0, 10),
-        dia_diem_giao: text(row.dia_diem_giao),
-        hang_hoa: text(row.hang_hoa),
-        so_luong: numberValue(row.so_luong),
-        don_vi: text(row.don_vi),
-        xe_id: text(row.xe_id),
-        bien_so_xe: text(row.bien_so_xe),
-        ma_nhan_su: text(row.ma_nhan_su),
-        ten_tai_xe: text(row.ten_tai_xe),
-        trang_thai: text(row.trang_thai) || 'Chờ xuất hàng',
-        ghi_chu: text(row.ghi_chu),
-        ten_khach_hang: text(row.ten_khach_hang),
-        thu_tu_giao: numberValue(row.thu_tu_giao),
-        vi_do: row.vi_do === null || row.vi_do === undefined ? null : numberValue(row.vi_do),
-        kinh_do: row.kinh_do === null || row.kinh_do === undefined ? null : numberValue(row.kinh_do),
-        km_vietmap: numberValue(row.km_vietmap),
-        km_nhap_tay: row.km_nhap_tay === null || row.km_nhap_tay === undefined ? null : numberValue(row.km_nhap_tay),
-        km_chot: numberValue(row.km_chot),
-        km_luy_ke: numberValue(row.km_luy_ke)
-      }));
-      setRows(normalized);
+      setRows(normalizeDeliveryRequests(data).map(row => ({
+        ...row,
+        ngay_yeu_cau: row.ngay_yeu_cau.slice(0, 10)
+      })));
     } catch (loadError: any) {
       setRows([]);
       setError(loadError.message || 'Không thể tải yêu cầu xuất hàng để xếp tuyến.');

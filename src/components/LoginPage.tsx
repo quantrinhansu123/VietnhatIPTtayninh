@@ -9,7 +9,7 @@ import {
 import { parsePermissionSettings, resolveLoginPermissions } from '../features/cai-dat-thoi-gian/permissionKeys';
 import { grantResolvedAccess, type AuthUser } from '../app/authUser';
 import { PRINT_COMPANY_NAME, vietNhatLogoUrl } from './layout/constants';
-import loginHeroUrl from '../assets/Loginimage.png';
+import loginHeroUrl from '../assets/Loginimage.webp';
 
 export type { AuthUser } from '../app/authUser';
 export { grantResolvedAccess } from '../app/authUser';

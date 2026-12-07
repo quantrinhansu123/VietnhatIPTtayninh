@@ -28,7 +28,7 @@ import { useReportFormsSharedOptional } from '../features/report-forms/ReportFor
 import { uploadImage } from '../features/_shared/recordHelpers';
 import { compressImageDataUrl } from '../utils/cameraCapture';
 import { PRINT_COMPANY_NAME, vietNhatLogoUrl } from './layout/constants';
-import waitScreenBgUrl from '../assets/kaizen-app-bg.png';
+import waitScreenBgUrl from '../assets/kaizen-app-bg.webp';
 import { RepeatableLineRow, RepeatableLinesBlock } from './RepeatableLinesBlock';
 
 const fieldClass =

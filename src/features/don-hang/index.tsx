@@ -536,6 +536,20 @@ export function OrdersPanel({
     }
   };
 
+  // Sau thêm/sửa: cập nhật thẳng dòng trong danh sách bằng bản ghi server trả về, không tải lại cả danh sách.
+  const upsertOrderLocal = (raw: unknown): boolean => {
+    const [saved] = normalizeOrders({ orders: [raw] });
+    if (!saved) return false;
+    setOrders(prev => {
+      const index = prev.findIndex(o => o.id === saved.id);
+      if (index < 0) return [saved, ...prev];
+      const next = [...prev];
+      next[index] = saved;
+      return next;
+    });
+    return true;
+  };
+
   useEffect(() => {
     if (!printOrder) return;
     document.body.classList.add('production-order-print-active');
@@ -703,7 +717,7 @@ export function OrdersPanel({
     };
 
     void refreshStock(true);
-    const interval = window.setInterval(() => void refreshStock(), 5000);
+    const interval = window.setInterval(() => { if (!document.hidden) void refreshStock(); }, 5000);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -835,7 +849,7 @@ export function OrdersPanel({
 
       closeForm();
       setActionMessage(isEdit ? 'Đã cập nhật đơn hàng.' : 'Đã thêm đơn hàng mới.');
-      await loadOrders();
+      if (!upsertOrderLocal((data as { order?: unknown }).order)) await loadOrders();
     } catch (error: any) {
       setFormError(error.message || 'Không thể lưu đơn hàng.');
     } finally {
@@ -864,7 +878,7 @@ export function OrdersPanel({
 
       if (viewingOrder?.id === order.id) setViewingOrder(null);
       setActionMessage('Đã xóa đơn hàng.');
-      await loadOrders();
+      setOrders(prev => prev.filter(o => o.id !== order.id));
     } catch (error: any) {
       setOrdersError(error.message || 'Không thể xóa đơn hàng.');
     } finally {

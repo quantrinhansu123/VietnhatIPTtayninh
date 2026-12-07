@@ -157,6 +157,23 @@ let khoNvlLightCache: { at: number; payload: { materials: unknown[]; total: numb
 function invalidateKhoNvlLightCache() {
   khoNvlLightCache = null;
 }
+/** Cache đọc ngắn cho các GET kho nặng (lich-su, tong-hop, lenh-xuat-da-xuat); xóa hết khi có request ghi. */
+const KHO_READ_CACHE_TTL_MS = 15_000;
+const khoReadCache = new Map<string, { at: number; payload: unknown }>();
+function khoReadCacheGet(key: string): unknown {
+  const hit = khoReadCache.get(key);
+  return hit && Date.now() - hit.at < KHO_READ_CACHE_TTL_MS ? hit.payload : undefined;
+}
+function khoReadCacheSet(key: string, payload: unknown) {
+  if (khoReadCache.size >= 10) khoReadCache.delete(khoReadCache.keys().next().value as string);
+  khoReadCache.set(key, { at: Date.now(), payload });
+}
+/** Chạy fn song song theo đợt (tối đa size việc/đợt) để không bắn quá nhiều request Supabase cùng lúc, giữ nguyên thứ tự kết quả. */
+async function mapInWaves<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
+  return out;
+}
 const SUPABASE_STAFF_TABLE = process.env.SUPABASE_STAFF_TABLE || 'nhan_su';
 
 const SUPABASE_VEHICLES_TABLE = process.env.SUPABASE_VEHICLES_TABLE || 'danh_sach_xe';
@@ -7918,9 +7935,11 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
     if (headerError) throw headerError;
 
     const headerByCode = new Map((headers || []).map((header: any) => [String(header.ma_phieu), header]));
-    const codes = [...headerByCode.keys()];
-    for (let index = 0; index < codes.length; index += 100) {
-      const batch = codes.slice(index, index + 100);
+    const codes = [...headerByCode.keys()] as string[];
+    const codeBatches: string[][] = [];
+    for (let index = 0; index < codes.length; index += 100) codeBatches.push(codes.slice(index, index + 100));
+    const fetchBatchLines = async (batch: string[]) => {
+      const out: any[] = [];
       for (let offset = 0; ; offset += 1000) {
         const { data: lines, error: lineError } = await supabaseKho
           .from(lineTable)
@@ -7929,7 +7948,15 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
           .order('created_at', { ascending: false })
           .range(offset, offset + 999);
         if (lineError) throw lineError;
-        for (const line of lines || []) {
+        out.push(...(lines || []));
+        if (!lines || lines.length < 1000) break;
+      }
+      return out;
+    };
+    const batchLines = await mapInWaves(codeBatches, 6, fetchBatchLines);
+    for (const lines of batchLines) {
+      {
+        for (const line of lines) {
           const header = headerByCode.get(String(line.ma_phieu));
           if (!header) continue;
           const movement = mapKhoLineToMovement(line, header, loaiPhieu);
@@ -7942,7 +7969,6 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
           }
           movements.push(movement);
         }
-        if (!lines || lines.length < 1000) break;
       }
     }
   }
@@ -9682,6 +9708,7 @@ async function startServer() {
       }
     });
   } else {
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y' }));
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       const urlPath = (req.url || '/').split('?')[0] || '/';
@@ -9710,6 +9737,13 @@ const ENFORCE_IMPORTED_BEFORE_EXPORT = false;
 export function createApp() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      khoReadCache.clear();
+      res.on('finish', () => khoReadCache.clear());
+    }
+    next();
+  });
   app.use((req, res, next) => {
     if (req.body) req.body = canonicalizeMaterialCodePayload(req.body);
     const originalJson = res.json.bind(res);
@@ -13384,6 +13418,11 @@ export function createApp() {
       // buildMaterialMovementTotals() (quét toàn bộ phiếu nhập/xuất — tốn ~8s mỗi lần).
       const light = _req.query.light === '1';
       const fresh = _req.query.fresh === '1';
+      const nvlCacheKey = 'kho-nvl:' + _req.originalUrl;
+      if (!light && !fresh) {
+        const nvlCached = khoReadCacheGet(nvlCacheKey);
+        if (nvlCached) return res.json(nvlCached);
+      }
       if (
         light &&
         !fresh &&
@@ -13469,6 +13508,8 @@ export function createApp() {
       };
       if (light) {
         khoNvlLightCache = { at: Date.now(), payload: { ...payload, light: true } };
+      } else {
+        khoReadCacheSet(nvlCacheKey, payload);
       }
 
       return res.json(payload);
@@ -13805,6 +13846,9 @@ export function createApp() {
     }
 
     try {
+      const lichSuCacheKey = 'lich-su:' + req.originalUrl;
+      const lichSuCached = khoReadCacheGet(lichSuCacheKey);
+      if (lichSuCached) return res.json(lichSuCached);
       const slipCode = String(req.query.ma_phieu ?? req.query.slipCode ?? '').trim();
       const rawType = String(req.query.loai ?? req.query.loai_phieu ?? '').trim().toLowerCase();
       const slipType = rawType === 'nhap' || rawType === 'xuat'
@@ -13855,8 +13899,10 @@ export function createApp() {
       // Phiếu đã có dòng trong DB: không tạo stub header rỗng (tránh Sửa phiếu mất CHI TIẾT NVL
       // khi dòng bị lọc loai_kho lệch so với tab đang xem).
       const headersWithAnyLines = new Set<string>();
-      for (let index = 0; index < codes.length; index += 100) {
-        const codeBatch = codes.slice(index, index + 100);
+      const codeBatches: string[][] = [];
+      for (let index = 0; index < codes.length; index += 100) codeBatches.push(codes.slice(index, index + 100));
+      const fetchLineBatch = async (codeBatch: string[]) => {
+        const out: any[] = [];
         for (let offset = 0; ; offset += pageSize) {
           const { data, error } = await supabaseKho
             .from(lineTable)
@@ -13865,8 +13911,16 @@ export function createApp() {
             .order('created_at', { ascending: false })
             .order('id', { ascending: false })
             .range(offset, offset + pageSize - 1);
-          if (error) return res.status(500).json({ error: `Không tải được ${lineTable}. ${error.message}` });
+          if (error) throw new Error(`Không tải được ${lineTable}. ${error.message}`);
           const rows = data || [];
+          out.push(...rows);
+          if (rows.length < pageSize) break;
+        }
+        return out;
+      };
+      const lineBatches = await mapInWaves(codeBatches, 6, fetchLineBatch);
+      for (const rows of lineBatches) {
+        {
           for (const line of rows) {
             const header = headerByCode.get(String(line.ma_phieu));
             if (!header) continue;
@@ -13918,7 +13972,6 @@ export function createApp() {
               da_in: Boolean(header.da_in)
             });
           }
-          if (rows.length < pageSize) break;
         }
       }
       for (const header of headers) {
@@ -13973,7 +14026,9 @@ export function createApp() {
           }
         }
       }
-      return res.json({ movements, total: movements.length, source: 'supabase', db: SUPABASE_KHO_DB_LABEL });
+      const lichSuPayload = { movements, total: movements.length, source: 'supabase', db: SUPABASE_KHO_DB_LABEL };
+      khoReadCacheSet(lichSuCacheKey, lichSuPayload);
+      return res.json(lichSuPayload);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải lịch sử xuất nhập kho.' });
     }
@@ -14480,6 +14535,9 @@ export function createApp() {
     const khoDb = supabaseKho;
     if (!khoDb) return res.json({ exported: {} });
     try {
+      const cacheKey = 'lenh-xuat-da-xuat';
+      const cached = khoReadCacheGet(cacheKey);
+      if (cached) return res.json(cached);
       const { data: slips, error } = await khoDb
         .from('phieu_xuat')
         .select('ma_phieu, ghi_chu')
@@ -14494,8 +14552,10 @@ export function createApp() {
       }
       const exported: Record<string, Record<string, number>> = {};
       const slipCodes = [...orderBySlip.keys()];
-      for (let i = 0; i < slipCodes.length; i += 50) {
-        const chunk = slipCodes.slice(i, i + 50);
+      const chunks: string[][] = [];
+      for (let i = 0; i < slipCodes.length; i += 50) chunks.push(slipCodes.slice(i, i + 50));
+      const fetchChunkRows = async (chunk: string[]) => {
+        const out: any[] = [];
         for (let from = 0; ; from += 1000) {
           const { data: rows, error: lineError } = await khoDb
             .from('xuat_kho')
@@ -14503,8 +14563,16 @@ export function createApp() {
             .in('loai', ['san_pham', 'nvl'])
             .in('ma_phieu', chunk)
             .range(from, from + 999);
-          if (lineError) return res.status(500).json({ error: lineError.message });
-          for (const row of rows || []) {
+          if (lineError) throw new Error(lineError.message);
+          out.push(...(rows || []));
+          if (!rows || rows.length < 1000) break;
+        }
+        return out;
+      };
+      const chunkRows = await mapInWaves(chunks, 8, fetchChunkRows);
+      for (const rows of chunkRows) {
+        {
+          for (const row of rows) {
             const order = orderBySlip.get(String(row.ma_phieu));
             const spRaw =
               warehouseProductCodePrefix(row.ma_sp) ||
@@ -14515,9 +14583,9 @@ export function createApp() {
             exported[order] ||= {};
             exported[order][sp] = (exported[order][sp] || 0) + (Number(row.so_luong) || 1);
           }
-          if (!rows || rows.length < 1000) break;
         }
       }
+      khoReadCacheSet(cacheKey, { exported });
       return res.json({ exported });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải số lượng đã xuất theo lệnh.' });
@@ -21303,6 +21371,9 @@ export function createApp() {
     }
 
     try {
+      const tongHopCacheKey = 'tong-hop:' + req.originalUrl;
+      const tongHopCached = khoReadCacheGet(tongHopCacheKey);
+      if (tongHopCached) return res.json(tongHopCached);
       const tenKho = String(req.query.ten_kho ?? req.query.tenKho ?? '').trim() || null;
       const tuNgay = parseWarehouseSlipDate(req.query.from ?? req.query.tu_ngay);
       const denNgay = parseWarehouseSlipDate(req.query.to ?? req.query.den_ngay);
@@ -21334,7 +21405,9 @@ export function createApp() {
             ? Number(row.ton_dau_ky) || Number(row.nhap_trong_ky) || Number(row.xuat_trong_ky) || Number(row.ton_cuoi_ky)
             : Number(row.ton_cuoi_ky) > 0
       );
-      return res.json({ records, total: records.length, source: 'supabase' });
+      const tongHopPayload = { records, total: records.length, source: 'supabase' };
+      khoReadCacheSet(tongHopCacheKey, tongHopPayload);
+      return res.json(tongHopPayload);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải bảng tổng hợp tồn kho.' });
     }

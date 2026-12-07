@@ -760,9 +760,20 @@ export function ProductionOrdersPanel({
       const res = await fetch(`/api/lenh-sx/${row.id}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Không thể xóa lệnh sản xuất.');
-      const refreshed = await loadProductionOrders();
-      if (refreshed.rows.some(item => item.id === row.id)) {
-        throw new Error('Lệnh vẫn còn trong dữ liệu; chưa khôi phục được số lượng đơn hàng. Hãy thử xóa lại.');
+      const date = parseDateToIso(row.startDate) || parseDateToIso(row.startAt);
+      // Xóa lệnh có thể giúp gán báo cáo cho một lệnh khác cùng ngày chưa hiển thị Hoàn thành.
+      const mayChangeReportStatus = !date || rows.some(item => {
+        if (item.id === row.id || (item.displayStatus ?? item.status) === 'Hoàn thành') return false;
+        const itemDate = parseDateToIso(item.startDate) || parseDateToIso(item.startAt);
+        return !itemDate || itemDate === date;
+      });
+      if (data?.success !== true || data.cascade?.orders !== 0 || data.warning || mayChangeReportStatus) {
+        const refreshed = await loadProductionOrders();
+        if (refreshed.rows.some(item => item.id === row.id)) {
+          throw new Error('Lệnh vẫn còn trong dữ liệu; chưa khôi phục được số lượng đơn hàng. Hãy thử xóa lại.');
+        }
+      } else {
+        setRows(prev => prev.filter(item => item.id !== row.id));
       }
       setActionMessage(data.warning || 'Đã xóa lệnh sản xuất.');
     } catch (error: any) {

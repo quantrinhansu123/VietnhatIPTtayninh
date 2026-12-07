@@ -292,7 +292,8 @@ export function MachinesPanel({ onBack }: { onBack: () => void }) {
       throw new Error(data.error || 'Không thể lưu ảnh cho máy.');
     }
 
-    return uploaded;
+    const [saved] = normalizeMachines({ machines: [data?.machine] });
+    return saved?.imageUrl ? saved : undefined;
   };
 
   const loadMachines = async () => {
@@ -314,6 +315,21 @@ export function MachinesPanel({ onBack }: { onBack: () => void }) {
     } finally {
       setIsLoadingMachines(false);
     }
+  };
+
+  const upsertMachineLocal = (saved: MachineRow | undefined, previousId: string | null) => {
+    if (!saved?.name || !saved.code) return false;
+    setMachineError('');
+    setMachines(prev => {
+      let index = prev.findIndex(machine => machine.id === (previousId ?? saved.id));
+      if (index < 0 && previousId) {
+        index = prev.findIndex(machine => machine.id === saved.id);
+        if (index < 0) index = prev.findIndex(machine => machine.code === saved.code);
+      }
+      if (index < 0) return [saved, ...prev];
+      return prev.map((machine, i) => i === index ? saved : machine);
+    });
+    return true;
   };
 
   useEffect(() => {
@@ -431,16 +447,17 @@ export function MachinesPanel({ onBack }: { onBack: () => void }) {
 
       const savedId = isEdit
         ? String(editingId)
-        : String((data.machine as { id?: string | number } | undefined)?.id ?? '');
+        : String((data?.machine as { id?: string | number } | undefined)?.id ?? '');
+      let savedMachine: MachineRow | undefined = normalizeMachines({ machines: [data?.machine] })[0];
 
       if (formImageFile && savedId) {
         setIsUploadingFormImage(true);
         try {
-          await saveMachineImage(savedId, formImageFile);
+          savedMachine = await saveMachineImage(savedId, formImageFile);
         } catch (error: any) {
           closeForm();
-          setMachineError(error.message || 'Đã lưu máy nhưng không thể tải ảnh.');
           await loadMachines();
+          setMachineError(error.message || 'Đã lưu máy nhưng không thể tải ảnh.');
           return;
         } finally {
           setIsUploadingFormImage(false);
@@ -457,7 +474,7 @@ export function MachinesPanel({ onBack }: { onBack: () => void }) {
             ? 'Đã cập nhật máy.'
             : 'Đã thêm máy mới.'
       );
-      await loadMachines();
+      if (!upsertMachineLocal(savedMachine, isEdit || null)) await loadMachines();
     } catch (error: any) {
       setFormError(error.message || 'Không thể lưu máy.');
     } finally {
@@ -504,19 +521,14 @@ export function MachinesPanel({ onBack }: { onBack: () => void }) {
     });
 
     try {
-      const uploaded = await saveMachineImage(machine.id, file);
-
-      setMachines(prev =>
-        prev.map(item =>
-          item.id === machine.id
-            ? {
-                ...item,
-                imageUrl: uploaded.imageUrl,
-                imagePublicId: uploaded.imagePublicId
-              }
-            : item
-        )
-      );
+      const saved = await saveMachineImage(machine.id, file);
+      if (!saved) {
+        await loadMachines();
+      } else {
+        setMachines(prev => prev.map(row => row.id === machine.id
+          ? { ...row, imageUrl: saved.imageUrl, imagePublicId: saved.imagePublicId }
+          : row));
+      }
       setActionMessage(`Đã tải ảnh cho máy ${machine.code || machine.name}.`);
     } catch (error: any) {
       setMachineError(error.message || 'Không thể upload ảnh cho máy.');

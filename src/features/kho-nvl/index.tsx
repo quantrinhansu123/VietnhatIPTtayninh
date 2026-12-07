@@ -1408,7 +1408,23 @@ export function MaterialsInventoryPanel({
 
       closeForm();
       setActionMessage(isEdit ? 'Đã cập nhật nguyên phụ liệu.' : 'Đã thêm nguyên phụ liệu mới.');
-      await loadMaterials();
+      const [saved] = normalizeMaterialsInventory({ materials: [data?.material] });
+      const unitPrice = Number(data?.material?.don_gia);
+      // Giá trống hoặc bằng 0 có thể được bổ sung từ bảng giá trên server.
+      if (!saved?.code || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+        await loadMaterials();
+        return;
+      }
+
+      setMaterials(prev => {
+        let index = isEdit ? prev.findIndex(row => row.id === editingId) : -1;
+        if (index < 0) index = prev.findIndex(row => row.id === saved.id);
+        if (index < 0 && isEdit) index = prev.findIndex(row => row.code === saved.code);
+        if (index < 0) return [saved, ...prev];
+        const next = [...prev];
+        next[index] = saved;
+        return next;
+      });
     } catch (error: any) {
       setFormError(error.message || 'Không thể lưu nguyên phụ liệu.');
     } finally {
@@ -1442,7 +1458,8 @@ export function MaterialsInventoryPanel({
         return next;
       });
       setActionMessage('Đã xóa nguyên phụ liệu.');
-      await loadMaterials();
+      setMaterialsError('');
+      setMaterials(prev => prev.filter(row => row.id !== material.id));
     } catch (error: any) {
       setMaterialsError(error.message || 'Không thể xóa nguyên phụ liệu.');
     } finally {

@@ -534,8 +534,24 @@ export function CustomersPanel({ onBack }: { onBack: () => void }) {
       }
       showAppToast(editingId ? 'Đã cập nhật khách hàng.' : 'Đã thêm khách hàng.');
       setFormOpen(false);
-      setEditingId(null);
-      await loadCustomers();
+      // Cập nhật thẳng dòng trong danh sách bằng bản ghi server trả về, không tải lại cả danh sách.
+      const [savedCustomer] = normalizeCustomerOptions({ customers: [(data as { customer?: unknown }).customer] });
+      if (savedCustomer) {
+        const previousKey = editingId;
+        setCustomers(prev => {
+          const index = prev.findIndex(
+            c => (previousKey && (c.dbId || c.id) === previousKey) || c.id === savedCustomer.id || (savedCustomer.dbId && c.dbId === savedCustomer.dbId)
+          );
+          if (index < 0) return [savedCustomer, ...prev];
+          const next = [...prev];
+          next[index] = savedCustomer;
+          return next;
+        });
+        setEditingId(null);
+      } else {
+        setEditingId(null);
+        await loadCustomers();
+      }
     } catch (saveError: unknown) {
       setError(showSaveFailure(saveError, editingId ? 'Không thể cập nhật khách hàng.' : 'Không thể thêm khách hàng.'));
     } finally {
@@ -556,7 +572,7 @@ export function CustomersPanel({ onBack }: { onBack: () => void }) {
         throw new Error(readApiErrorMessage(res, data, 'Không thể xóa khách hàng.'));
       }
       showAppToast('Đã xóa khách hàng.');
-      await loadCustomers();
+      setCustomers(prev => prev.filter(c => (c.dbId || c.id) !== targetId));
     } catch (deleteError: unknown) {
       setError(showSaveFailure(deleteError, 'Không thể xóa khách hàng.'));
     } finally {

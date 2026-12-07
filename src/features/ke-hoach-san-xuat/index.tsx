@@ -6093,7 +6093,7 @@ export function AddProductionOrderModal({
     };
 
     void refreshStock(true);
-    const interval = window.setInterval(() => void refreshStock(), 5000);
+    const interval = window.setInterval(() => { if (!document.hidden) void refreshStock(); }, 5000);
     return () => {
       cancelled = true;
       window.clearInterval(interval);

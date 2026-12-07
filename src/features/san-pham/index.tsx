@@ -3623,6 +3623,25 @@ export function ProductsPanel({
     }
   };
 
+  const upsertProductLocal = (raw: unknown, previous?: ProductRow) => {
+    if (!raw || typeof raw !== 'object' || !('id' in raw) ||
+        (typeof raw.id !== 'string' && typeof raw.id !== 'number') || !String(raw.id).trim()) {
+      return false;
+    }
+    const [saved] = normalizeProducts({ products: [raw] });
+    if (!saved) return false;
+    setProducts(prev => {
+      let index = prev.findIndex(product => product.id === (previous?.id ?? saved.id));
+      if (index < 0 && previous) {
+        index = prev.findIndex(product => product.id === saved.id || (!!saved.code && product.code === saved.code));
+      }
+      if (index < 0) return [saved, ...prev];
+      return prev.map((product, i) => i === index ? saved : product);
+    });
+    setViewingProduct(prev => prev && previous && prev.id === previous.id ? saved : prev);
+    return true;
+  };
+
   useEffect(() => {
     loadProducts();
   }, []);
@@ -3724,7 +3743,7 @@ export function ProductsPanel({
 
       closeProductForm();
       setProductActionMessage('Đã thêm sản phẩm mới. Hãy lập phiếu nhập kho thành phẩm để sinh serial và mã QR.');
-      await loadProducts();
+      if (!upsertProductLocal(data?.product)) await loadProducts();
     } catch (error: any) {
       setProductFormError(error.message || 'Không thể thêm sản phẩm.');
     } finally {
@@ -3760,7 +3779,7 @@ export function ProductsPanel({
 
       closeProductForm();
       setProductActionMessage('Đã cập nhật sản phẩm.');
-      await loadProducts();
+      if (!upsertProductLocal(data?.product, editingProduct)) await loadProducts();
     } catch (error: any) {
       setProductFormError(error.message || 'Không thể cập nhật sản phẩm.');
     } finally {
@@ -3799,7 +3818,12 @@ export function ProductsPanel({
         return next;
       });
       setProductActionMessage('Đã xóa sản phẩm.');
-      await loadProducts();
+      if (Array.isArray(data?.ids) && data.ids.length > 0 && data.deleted === data.ids.length) {
+        const deletedIds = new Set(data.ids);
+        setProducts(prev => prev.filter(row => row.id !== product.id && !deletedIds.has(row.id)));
+      } else {
+        await loadProducts();
+      }
     } catch (error: any) {
       setProductError(error.message || 'Không thể xóa sản phẩm.');
     } finally {

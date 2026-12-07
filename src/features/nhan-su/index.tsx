@@ -77,6 +77,16 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
     branchId: '',
     department: ''
   });
+  const updateDepartmentMembers = (
+    department: HrBranch['departments'][number],
+    members: HrMember[]
+  ) => {
+    const lead = members.find(person =>
+      /trưởng|quan ly|quản lý|giam doc|giám đốc|leader/i.test(`${person.role} ${person.position}`)
+    ) || members[0];
+    return { ...department, members, lead: lead?.name || 'Chưa phân công' };
+  };
+
   const loadStaffGroups = async () => {
     setIsLoadingStaff(true);
     setStaffError('');
@@ -108,6 +118,39 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
     setDepartmentFilter('');
   }, [selectedBranchId]);
 
+  const afterStaffWrite = async (raw: unknown) => {
+    const person = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const branchName = String(person.chi_nhanh ?? person.branch ?? '').trim();
+    const departmentName = String(person.phong_ban ?? person.department ?? '').trim();
+    const branch = branches.find(item => item.name === branchName);
+    const department = branch?.departments.find(item => item.name === departmentName);
+    if (!branch || !department ||
+        (editTarget && (editTarget.branchName !== branchName || editTarget.departmentName !== departmentName))) {
+      await loadStaffGroups();
+      return;
+    }
+
+    const [normalized] = normalizeHrBranches({
+      branches: [{ departments: [{ members: [raw] }] }]
+    });
+    const saved = normalized?.departments[0]?.members[0];
+    if (!saved?.code || !saved.name) {
+      await loadStaffGroups();
+      return;
+    }
+
+    setStaffError('');
+    setBranches(prev => prev.map(item => item.name === branchName
+      ? { ...item, departments: item.departments.map(group => {
+          if (group.name !== departmentName) return group;
+          const index = group.members.findIndex(member => member.code === (editTarget?.member.code ?? saved.code));
+          const members = index < 0 ? [saved, ...group.members] : group.members.map((member, i) => i === index ? saved : member);
+          return updateDepartmentMembers(group, members);
+        }) }
+      : item
+    ));
+  };
+
   const handleDeleteMember = async (member: HrMember) => {
     if (!member.code) {
       window.alert('Nhân sự này chưa có mã (ma_nhan_su) nên không thể xóa tự động.');
@@ -127,7 +170,15 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
         next.delete(member.code);
         return next;
       });
-      await loadStaffGroups();
+      setStaffError('');
+      setBranches(prev => prev.flatMap(branch => {
+        const departments = branch.departments.flatMap(department => {
+          if (!department.members.some(item => item.code === member.code)) return [department];
+          const members = department.members.filter(item => item.code !== member.code);
+          return members.length ? [updateDepartmentMembers(department, members)] : [];
+        });
+        return departments.length ? [{ ...branch, departments }] : [];
+      }));
       showAppToast(`Đã xóa nhân sự ${member.code}.`);
     } catch (error: any) {
       window.alert(error.message || 'Không thể xóa nhân sự.');
@@ -859,7 +910,7 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
           setShowAddStaffForm(false);
           setEditTarget(null);
         }}
-        onCreated={loadStaffGroups}
+        onCreated={afterStaffWrite}
       />
 
       {viewMember && (
@@ -1174,7 +1225,7 @@ export function AddStaffModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreated: () => void | Promise<void>;
+  onCreated: (raw: unknown) => void | Promise<void>;
   branches: HrBranch[];
   departmentOptions: string[];
   defaultBranchId: string;
@@ -1313,7 +1364,7 @@ export function AddStaffModal({
         throw new Error(data.error || (isEditing ? 'Không thể cập nhật nhân sự.' : 'Không thể thêm nhân sự.'));
       }
 
-      await onCreated();
+      await onCreated(data?.person);
       onClose();
     } catch (error: any) {
       setFormError(error.message || (isEditing ? 'Không thể cập nhật nhân sự.' : 'Không thể thêm nhân sự.'));

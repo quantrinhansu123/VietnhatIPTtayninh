@@ -168,6 +168,32 @@ function khoReadCacheSet(key: string, payload: unknown) {
   if (khoReadCache.size >= 10) khoReadCache.delete(khoReadCache.keys().next().value as string);
   khoReadCache.set(key, { at: Date.now(), payload });
 }
+/** Đọc hết một truy vấn phân trang: trang đầu lấy tổng (count exact) rồi các trang còn lại chạy song song. build() phải trả query đã .select(cols, { count: 'exact' }) và có .order() ổn định. */
+async function fetchAllPagesParallel(build: (withCount: boolean) => any, pageSize = 1000, concurrency = 6): Promise<any[]> {
+  const first = await build(true).range(0, pageSize - 1);
+  if (first.error) throw first.error;
+  const rows: any[] = [...(first.data || [])];
+  if (!first.data || first.data.length < pageSize) return rows;
+  const total = first.count;
+  if (!Number.isFinite(total)) {
+    for (let offset = pageSize; ; offset += pageSize) {
+      const page = await build(false).range(offset, offset + pageSize - 1);
+      if (page.error) throw page.error;
+      rows.push(...(page.data || []));
+      if (!page.data || page.data.length < pageSize) break;
+    }
+    return rows;
+  }
+  const offsets: number[] = [];
+  for (let offset = pageSize; offset < total; offset += pageSize) offsets.push(offset);
+  const pages = await mapInWaves(offsets, concurrency, async offset => {
+    const page = await build(false).range(offset, offset + pageSize - 1);
+    if (page.error) throw page.error;
+    return (page.data || []) as any[];
+  });
+  for (const page of pages) rows.push(...page);
+  return rows;
+}
 /** Chạy fn song song theo đợt (tối đa size việc/đợt) để không bắn quá nhiều request Supabase cùng lúc, giữ nguyên thứ tự kết quả. */
 async function mapInWaves<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
@@ -21192,27 +21218,27 @@ export function createApp() {
     await Promise.all((['nhap', 'xuat'] as const).map(async loaiPhieu => {
       const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
       const headers = new Map<string, { ngay: string; kho: string }>();
-      for (let offset = 0; ; offset += pageSize) {
-        let query = supabaseKho.from(headerTable).select('ma_phieu, ngay, kho, treo').eq('da_xoa', false).order('ma_phieu');
-        if (tenKho) query = query.eq('kho', tenKho);
-        if (denNgay) query = query.lte('ngay', denNgay);
-        const { data, error } = await query.range(offset, offset + pageSize - 1);
-        if (error) throw error;
-        for (const row of data || []) {
-          if (row.treo) continue;
-          headers.set(String(row.ma_phieu), { ngay: String(row.ngay ?? '').slice(0, 10), kho: String(row.kho ?? '').trim() });
-        }
-        if (!data || data.length < pageSize) break;
-      }
-      for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabaseKho
+      // Phiếu và dòng đọc đồng thời; mỗi bên đọc các trang song song.
+      const [headerRows, lineRows] = await Promise.all([
+        fetchAllPagesParallel(withCount => {
+          let query = supabaseKho.from(headerTable).select('ma_phieu, ngay, kho, treo', withCount ? { count: 'exact' } : undefined).eq('da_xoa', false).order('ma_phieu');
+          if (tenKho) query = query.eq('kho', tenKho);
+          if (denNgay) query = query.lte('ngay', denNgay);
+          return query;
+        }, pageSize),
+        fetchAllPagesParallel(withCount => supabaseKho
           .from(lineTable)
-          .select('id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong')
+          .select('id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong', withCount ? { count: 'exact' } : undefined)
           .eq('loai', 'san_pham')
-          .order('id')
-          .range(offset, offset + pageSize - 1);
-        if (error) throw error;
-        for (const line of data || []) {
+          .order('id'), pageSize)
+      ]);
+      for (const row of headerRows) {
+        if (row.treo) continue;
+        headers.set(String(row.ma_phieu), { ngay: String(row.ngay ?? '').slice(0, 10), kho: String(row.kho ?? '').trim() });
+      }
+      {
+        const data = lineRows;
+        for (const line of data) {
           const header = headers.get(String(line.ma_phieu));
           if (!header || !header.ngay) continue;
           const code = String(line.ma_sp_quet ?? '').trim() || String(line.ma_sp ?? '').trim();
@@ -21237,7 +21263,6 @@ export function createApp() {
           else if (loaiPhieu === 'nhap') row.nhap_trong_ky += qty;
           else row.xuat_trong_ky += qty;
         }
-        if (!data || data.length < pageSize) break;
       }
     }));
     return [...rowsByCode.values()].map(row => ({
@@ -21430,7 +21455,32 @@ export function createApp() {
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-      const stock = await loadTonKhoGop(loaiKho, tenKho, null, today);
+      const ksCacheKey = 'kiem-soat-ton:' + req.originalUrl;
+      const ksCached = khoReadCacheGet(ksCacheKey);
+      if (ksCached) return res.json(ksCached);
+
+      const stockPromise = loadTonKhoGop(loaiKho, tenKho, null, today);
+      // Phiếu treo chạy song song với tính tồn và đọc ngưỡng.
+      const treoPromise = (async () => {
+        // Phiếu treo (chưa tính vào tồn) — cảnh báo phiếu để lâu.
+        const treo: Array<{ ma_phieu: string; loai: 'nhap' | 'xuat'; ngay: string; kho: string; so_ngay: number }> = [];
+        if (supabaseKho) {
+          for (const loaiPhieu of ['nhap', 'xuat'] as const) {
+            let query = supabaseKho.from(warehouseTables(loaiPhieu).header).select('ma_phieu, ngay, kho').eq('da_xoa', false).eq('treo', true);
+            if (tenKho) query = query.eq('kho', tenKho);
+            const { data, error } = await query.limit(500);
+            if (error) continue;
+            for (const row of data || []) {
+              const ngay = String(row.ngay ?? '').slice(0, 10);
+              const days = ngay ? Math.floor((Date.parse(today) - Date.parse(ngay)) / 86400000) : 0;
+              treo.push({ ma_phieu: String(row.ma_phieu), loai: loaiPhieu, ngay, kho: String(row.kho ?? ''), so_ngay: days });
+            }
+          }
+          treo.sort((a, b) => b.so_ngay - a.so_ngay);
+        }
+        return treo;
+      })();
+      const stock = await stockPromise;
       if (stock.error) {
         return res.status(500).json({ error: stock.error.message || 'Không thể tính tồn kho.' });
       }
@@ -21440,22 +21490,19 @@ export function createApp() {
       const catalog = kiemSoatTonCatalogTable(loaiKho);
       const minByCode = new Map<string, number | null>();
       let thresholdColumnMissing = false;
-      for (let from = 0; ; from += 1000) {
-        const { data, error } = await supabase
-          .from(catalog.table)
-          .select(`${catalog.code}, so_luong_ton_toi_thieu`)
-          .range(from, from + 999);
-        if (error) {
-          if (isMissingColumnError(error)) thresholdColumnMissing = true;
-          else throw error;
-          break;
-        }
-        for (const row of (data || []) as unknown as Array<Record<string, unknown>>) {
+      try {
+        const catalogRows = await fetchAllPagesParallel(
+          withCount => supabase.from(catalog.table).select(`${catalog.code}, so_luong_ton_toi_thieu`, withCount ? { count: 'exact' } : undefined).order(catalog.code),
+          1000
+        );
+        for (const row of catalogRows as Array<Record<string, unknown>>) {
           const key = normalizeTonKhoCatalogCode(row[catalog.code]);
           const min = row.so_luong_ton_toi_thieu;
           if (key) minByCode.set(key, min === null || min === undefined || min === '' ? null : Number(min));
         }
-        if (!data || data.length < 1000) break;
+      } catch (error) {
+        if (isMissingColumnError(error as { message?: string; code?: string })) thresholdColumnMissing = true;
+        else throw error;
       }
 
       const round3 = (n: number) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -21490,24 +21537,11 @@ export function createApp() {
       const summary = { am: 0, duoi_toi_thieu: 0, sap_het: 0, on_dinh: 0, chua_dat_nguong: 0, tong: items.length };
       for (const item of items) summary[item.status] += 1;
 
-      // Phiếu treo (chưa tính vào tồn) — cảnh báo phiếu để lâu.
-      const treo: Array<{ ma_phieu: string; loai: 'nhap' | 'xuat'; ngay: string; kho: string; so_ngay: number }> = [];
-      if (supabaseKho) {
-        for (const loaiPhieu of ['nhap', 'xuat'] as const) {
-          let query = supabaseKho.from(warehouseTables(loaiPhieu).header).select('ma_phieu, ngay, kho').eq('da_xoa', false).eq('treo', true);
-          if (tenKho) query = query.eq('kho', tenKho);
-          const { data, error } = await query.limit(500);
-          if (error) continue;
-          for (const row of data || []) {
-            const ngay = String(row.ngay ?? '').slice(0, 10);
-            const days = ngay ? Math.floor((Date.parse(today) - Date.parse(ngay)) / 86400000) : 0;
-            treo.push({ ma_phieu: String(row.ma_phieu), loai: loaiPhieu, ngay, kho: String(row.kho ?? ''), so_ngay: days });
-          }
-        }
-        treo.sort((a, b) => b.so_ngay - a.so_ngay);
-      }
+      const treo = await treoPromise;
 
-      return res.json({ items, summary, treo, thresholdColumnMissing, ngay: today, source: 'supabase' });
+      const ksPayload = { items, summary, treo, thresholdColumnMissing, ngay: today, source: 'supabase' };
+      khoReadCacheSet(ksCacheKey, ksPayload);
+      return res.json(ksPayload);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải kiểm soát tồn.' });
     }

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
+import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, RefreshCw, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
 import { formatShippingQuantity, normalizeShippingQuantityText, parseShippingQuantity } from './quantity';
@@ -1287,6 +1287,7 @@ export function ShippingOrdersPanel({
           onChange={setSearchText}
           placeholder="Tìm mã lệnh, BSX, khách hàng, địa chỉ..."
           disabled={isLoading}
+          compact
         />
 
         <TableDateFilter label="Từ ngày" value={dateFrom} onChange={setDateFrom} />
@@ -1300,6 +1301,17 @@ export function ShippingOrdersPanel({
           compact
           searchable={false}
         />
+
+        <button
+          type="button"
+          onClick={() => void loadOrders(dateFrom, dateTo)}
+          disabled={isLoading}
+          title="Tải lại danh sách"
+          aria-label="Tải lại danh sách lệnh xuất hàng"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-600 transition hover:border-[#ef1b2d] hover:text-[#ef1b2d] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+        </button>
       </TableToolbar>
 
       <TableShell

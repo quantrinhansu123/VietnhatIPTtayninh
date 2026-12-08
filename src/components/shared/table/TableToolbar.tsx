@@ -63,16 +63,19 @@ export function TableSearchInput({
   onChange,
   placeholder = 'Tìm kiếm...',
   disabled,
-  fullWidthOnMobile = true
+  fullWidthOnMobile = true,
+  compact = false
 }: {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   disabled?: boolean;
   fullWidthOnMobile?: boolean;
+  /** Thu nhỏ ô tìm kiếm (tối đa ~288px trên màn hình rộng) để nhường chỗ cho các nút khác. */
+  compact?: boolean;
 }) {
   return (
-    <label className={`flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 focus-within:border-[#ef1b2d] focus-within:ring-2 focus-within:ring-[#ef1b2d]/10 ${fullWidthOnMobile ? 'w-full basis-full lg:basis-0' : 'w-auto basis-0'}`}>
+    <label className={`flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 focus-within:border-[#ef1b2d] focus-within:ring-2 focus-within:ring-[#ef1b2d]/10 ${fullWidthOnMobile ? 'w-full basis-full lg:basis-0' : 'w-auto basis-0'} ${compact ? 'lg:max-w-72' : ''}`}>
       <Search className="h-4 w-4 text-zinc-400" />
       <input
         value={value}

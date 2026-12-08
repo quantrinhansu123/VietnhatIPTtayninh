@@ -1459,6 +1459,8 @@ export function WarehouseSlipPanel({
   const [shippingOrderId, setShippingOrderId] = useState('');
   /** Túi trong lệnh xuất không quét QR: thủ công chọn mã + nhập SL ở tab Lập phiếu (desktop). */
   const [extraBagLines, setExtraBagLines] = useState<Array<{ code: string; quantity: string }>>([]);
+  // Sửa trực tiếp SL túi (nhập tay, không QR) trong bảng Tổng hợp: key = mã túi đã chuẩn hóa, value = SL mới.
+  const [bagQtyEdits, setBagQtyEdits] = useState<Record<string, string>>({});
   const [exportedByOrder, setExportedByOrder] = useState<Record<string, Record<string, number>>>({});
   const [exportedRefreshNonce, setExportedRefreshNonce] = useState(0);
   const [reason, setReason] = useState('');
@@ -3031,9 +3033,12 @@ export function WarehouseSlipPanel({
   const previouslyExported = normalizeExportedProductQty(resolveExportedByOrderCode(exportedByOrder, selectedShippingOrderCode));
   const shippingOrderScanRows = shippingOrderItems.map(item => {
     const key = normalizeMaterialCodeKey(item.code);
+    const editedBagQty = bagQtyEdits[key];
     return {
       ...item,
-      scanned: (savedQtyByOrderCode.get(key) || 0) + (pendingQtyByOrderCode.get(key) || 0) + (extraBagQtyByCode.get(key) || 0),
+      scanned: editedBagQty !== undefined
+        ? Number(editedBagQty) || 0
+        : (savedQtyByOrderCode.get(key) || 0) + (pendingQtyByOrderCode.get(key) || 0) + (extraBagQtyByCode.get(key) || 0),
       exported: previouslyExported[key] || 0,
       pending: 0
     };
@@ -3162,6 +3167,7 @@ export function WarehouseSlipPanel({
 
   useEffect(() => {
     if (!showProductExportTabs || productExportView !== 'lap-phieu' || isEditingProductInbound || loadingProductSummary || productSummaryError) return;
+    setBagQtyEdits({});
     setLines(savedProductSummary.map(row => {
       const code = String(row.ma_sp || '').trim();
       const codeKey = normalizeMaterialCodeKey(warehouseCodePrefix(code));
@@ -5611,7 +5617,35 @@ export function WarehouseSlipPanel({
                             {row.ten_sp || item?.name || '—'}
                           </div>
                         </td>
-                        <td className="px-1 py-2 text-center font-bold tabular-nums">{formatNumber(Number(row.so_luong) || 0)}</td>
+                        <td className="px-1 py-2 text-center font-bold tabular-nums">
+                          {(() => {
+                            const bagKey = normalizeMaterialCodeKey(warehouseCodePrefix(row.ma_sp));
+                            const isBagRow = /t[úu]i/i.test(String(row.ten_sp || item?.name || ''));
+                            if (!isBagRow || useBulkSlipTotals || slipType !== 'xuat' || !(editSlipCode ? canEdit : canCreate)) {
+                              return formatNumber(Number(row.so_luong) || 0);
+                            }
+                            const editedValue = bagQtyEdits[bagKey] ?? String(row.so_luong ?? 0);
+                            return (
+                              <input
+                                type="number"
+                                min={0}
+                                value={editedValue}
+                                title="Túi nhập tay: sửa số lượng rồi bấm Lưu phiếu"
+                                aria-label={`Số lượng ${row.ma_sp}`}
+                                onChange={event => {
+                                  const next = event.target.value;
+                                  setBagQtyEdits(current => ({ ...current, [bagKey]: next }));
+                                  setLines(current => current.map(line =>
+                                    normalizeMaterialCodeKey(warehouseCodePrefix(line.code)) === bagKey
+                                      ? { ...line, quantity: next, documentQuantity: next }
+                                      : line
+                                  ));
+                                }}
+                                className={`${warehouseFieldClass} mx-auto w-24 text-center font-bold tabular-nums`}
+                              />
+                            );
+                          })()}
+                        </td>
                       </tr>
                     );
                   })}

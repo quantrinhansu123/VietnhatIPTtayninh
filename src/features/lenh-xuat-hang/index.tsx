@@ -1287,7 +1287,6 @@ export function ShippingOrdersPanel({
           onChange={setSearchText}
           placeholder="Tìm mã lệnh, BSX, khách hàng, địa chỉ..."
           disabled={isLoading}
-          compact
         />
 
         <TableDateFilter label="Từ ngày" value={dateFrom} onChange={setDateFrom} />

@@ -1026,8 +1026,12 @@ export function ShippingOrdersPanel({
       const staff = [...new Set(groups.map(group => group.nhan_vien.trim()).filter(Boolean))];
       const names = [...new Set(groups.map(group => group.ten_khach_hang.trim()).filter(Boolean))];
       const codes = [...new Set(groups.map(group => group.ma_khach_hang.trim()).filter(Boolean))];
+      // Đổi Đã xuất → Chờ xuất khi sửa lệnh: yêu cầu server mở lại (chưa chốt) phiếu xuất kho của lệnh.
+      const originalOrder = editingId ? orders.find(order => order.id === editingId) : undefined;
+      const reopenExportSlip = Boolean(originalOrder && originalOrder.trang_thai === 'Đã xuất' && form.trang_thai === 'Chờ xuất');
       const payload = {
         ...form,
+        mo_lai_phieu_xuat: reopenExportSlip,
         ma_lenh: (form.ma_lenh.trim() || (await fetchNextShippingCode(orders.map(order => order.ma_lenh)))).toUpperCase(),
         ma_khach_hang: codes.join(', '),
         ten_khach_hang: names.join(', '),
@@ -1065,14 +1069,21 @@ export function ShippingOrdersPanel({
       if (!res.ok) {
         throw new Error(readApiErrorMessage(res, data, 'Không thể lưu lệnh xuất hàng.'));
       }
+      const reopenedSlips = Array.isArray((data as { mo_lai_phieu_xuat?: unknown }).mo_lai_phieu_xuat)
+        ? ((data as { mo_lai_phieu_xuat: unknown[] }).mo_lai_phieu_xuat.map(String))
+        : [];
       if (typeof data.warning === 'string' && data.warning.trim()) {
         showAppToast(data.warning.trim());
+      } else if (reopenedSlips.length > 0) {
+        showAppToast(`Đã cập nhật lệnh xuất hàng. Phiếu xuất kho ${reopenedSlips.join(', ')} đã chuyển về chưa chốt.`);
       } else {
         showAppToast(editingId ? 'Đã cập nhật lệnh xuất hàng.' : 'Đã tạo lệnh xuất hàng.');
       }
       closeForm();
       setEditingId(null);
-      afterOrderWrite((data as { order?: unknown }).order);
+      // Phiếu vừa mở lại làm đổi số "đã xuất" → tải lại để trạng thái hiển thị đúng.
+      if (reopenedSlips.length > 0) void loadOrders(dateFrom, dateTo);
+      else afterOrderWrite((data as { order?: unknown }).order);
     } catch (saveError: unknown) {
       setError(showSaveFailure(saveError, 'Không thể lưu lệnh xuất hàng.'));
     } finally {

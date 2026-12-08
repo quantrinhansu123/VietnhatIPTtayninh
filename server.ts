@@ -3023,6 +3023,29 @@ function parseShippingOrderBody(
   };
 }
 
+/**
+ * Sửa lệnh xuất hàng từ "Đã xuất" về "Chờ xuất": mở lại phiếu xuất kho đã chốt gần nhất của lệnh
+ * (gắn tag [LXH:mã]) về chưa chốt để bổ sung hàng. Chỉ đổi cột status, không đụng dòng quét.
+ */
+async function reopenShippingOrderExportSlip(maLenh: string): Promise<string[]> {
+  if (!supabaseKho || !maLenh) return [];
+  const escaped = maLenh.replace(/[\\%_]/g, match => '\\' + match);
+  const { data: slips, error } = await supabaseKho
+    .from('phieu_xuat')
+    .select('ma_phieu')
+    .eq('da_xoa', false)
+    .eq('status', 'da_chot')
+    .ilike('ghi_chu', `%[LXH:${escaped}]%`)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const codes = (slips || []).map(slip => String(slip.ma_phieu));
+  if (!codes.length) return [];
+  const { error: updateError } = await supabaseKho.from('phieu_xuat').update({ status: 'chua_chot' }).in('ma_phieu', codes);
+  if (updateError) throw updateError;
+  return codes;
+}
+
 function salesInvoiceWriteError(error: { code?: string; message?: string }, table: string) {
   if (isMissingTableError(error)) {
     return `Bảng ${table} chưa tồn tại. Hãy chạy file supabase-phieu-ban-hang.sql trong Supabase SQL Editor.`;
@@ -13088,7 +13111,21 @@ export function createApp() {
         const status = /liền mạch|đã tồn tại|dạng LXH/i.test(String(error.message || '')) ? 400 : 500;
         return res.status(status).json({ error: shippingOrderWriteError(error, SUPABASE_SHIPPING_ORDERS_TABLE) });
       }
-      return res.json({ success: true, order: data, warning: warning || undefined });
+      let reopenedSlips: string[] = [];
+      let reopenWarning = '';
+      if (req.body?.mo_lai_phieu_xuat === true && String(parsed.record.trang_thai || '') === 'Chờ xuất') {
+        try {
+          reopenedSlips = await reopenShippingOrderExportSlip(String(parsed.record.ma_lenh || ''));
+        } catch (reopenError: any) {
+          reopenWarning = `Đã lưu lệnh nhưng chưa mở lại được phiếu xuất kho: ${reopenError?.message || 'lỗi không xác định'}`;
+        }
+      }
+      return res.json({
+        success: true,
+        order: data,
+        warning: [warning, reopenWarning].filter(Boolean).join(' ') || undefined,
+        mo_lai_phieu_xuat: reopenedSlips
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi cập nhật lệnh xuất hàng.' });
     }

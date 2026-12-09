@@ -81,6 +81,12 @@ function disableCanTuDongPortraitPrintPage() {
   document.getElementById(CAN_TU_DONG_PORTRAIT_STYLE_ID)?.remove();
 }
 
+/** Cân AI: loại mọi mã SP có tiền tố MT khỏi danh sách, bộ lọc và số tổng. */
+function isExcludedCanTuDongProduct(row: CanTuDongRecord) {
+  const code = normalizeProductCodeKey(parseCanTuDongQrProductCode(row.qr_code));
+  return code.startsWith('MT');
+}
+
 /**
  * Ý nghĩa cột DB / hiển thị:
  * - tare_weight      = Cân lõi
@@ -1013,8 +1019,9 @@ export function CanTuDongPanel({
   }, []);
 
   const recordsByDate = useMemo(() => {
-    if (!fromDate && !toDate) return records;
-    return records.filter(row => {
+    const productRows = records.filter(row => !isExcludedCanTuDongProduct(row));
+    if (!fromDate && !toDate) return productRows;
+    return productRows.filter(row => {
       const ngay = resolveCanTuDongBusinessDate(row);
       if (!ngay) return false;
       if (fromDate && ngay < fromDate) return false;

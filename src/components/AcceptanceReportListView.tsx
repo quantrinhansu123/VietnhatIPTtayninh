@@ -121,7 +121,7 @@ const SAN_LUONG_EXCLUDED_CODES = new Set(['RAC', 'RAC MANG', 'MT-HANG RAC', 'NHU
 
 function isSanLuongExcludedCode(matHang: string) {
   const code = resolveReportProductCode(matHang).replace(/\s+/g, ' ').trim().toUpperCase();
-  return SAN_LUONG_EXCLUDED_CODES.has(code);
+  return SAN_LUONG_EXCLUDED_CODES.has(code) || code.startsWith('MT');
 }
 
 function isKgUnit(value: string) {

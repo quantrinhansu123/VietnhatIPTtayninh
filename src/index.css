@@ -5493,10 +5493,16 @@ input[type="number"] {
 .acceptance-nk-sx-print-table .col-amis { width: 21mm; }
 .acceptance-nk-sx-print-table .col-sp { width: auto; }
 .acceptance-nk-sx-print-table .col-n { width: 15mm; }
-.acceptance-nk-sx-print-side-table .col-side-stt { width: 12mm; white-space: nowrap; }
+.acceptance-nk-sx-print-side-table .col-side-stt { width: 8mm; white-space: nowrap; }
 .acceptance-nk-sx-print-side-table th:first-child,
 .acceptance-nk-sx-print-side-table td:first-child { white-space: nowrap; word-break: normal; }
-.acceptance-nk-sx-print-side-table td:nth-child(2) { font-size: 8.5pt; white-space: nowrap; }
+.acceptance-nk-sx-print-side-table td:nth-child(2) { font-size: 8pt; }
+.acceptance-nk-sx-print-side-table .col-side-qty { width: 14mm; }
+.acceptance-nk-sx-print-side-table .acceptance-nk-sx-print-defect-note {
+  font-size: 7.5pt;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 
 .acceptance-nk-sx-print-table td.center,
 .acceptance-nk-sx-print-side-table td.center {
@@ -5517,10 +5523,6 @@ input[type="number"] {
 
 .acceptance-nk-sx-print-table tbody tr {
   height: 7.5mm;
-}
-
-.acceptance-nk-sx-print-side-table .col-side-qty {
-  width: 16mm;
 }
 
 .acceptance-nk-sx-print-side-table tbody tr {

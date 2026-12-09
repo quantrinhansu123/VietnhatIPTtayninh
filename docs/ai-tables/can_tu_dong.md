@@ -65,7 +65,7 @@ Nút **Chuyển toàn bộ MT → Đà Nẵng** gọi `POST /api/can-tu-dong/chu
 
 | File | Nội dung |
 |------|----------|
-| `src/features/can-tu-dong/index.tsx` | UI `/can-tu-dong`: nút **Nhập kho** · **Về chờ nhập kho** · **Đổi trọng lượng bì** · **Đổi khối lượng lõi** (theo bộ lọc) · tick → **Sửa ngày** / **Sửa Trọng lượng bì** / **Tính lại** · **Bộ lọc** (ngày, ca, máy, lệnh SX, mã SP, **Đẩy kho**) · Excel · **In** · Tải lại |
+| `src/features/can-tu-dong/index.tsx` | UI `/can-tu-dong`: loại mọi mã SP có tiền tố `MT` khỏi danh sách, bộ lọc, thao tác chọn và tổng số; nút **Nhập kho** · **Về chờ nhập kho** · **Đổi trọng lượng bì** · **Đổi khối lượng lõi** (theo bộ lọc) · tick → **Sửa ngày** / **Sửa Trọng lượng bì** / **Tính lại** · **Bộ lọc** (ngày, ca, máy, lệnh SX, mã SP, **Đẩy kho**) · Excel · **In** · Tải lại |
 | `src/features/can-tu-dong/entry-form.tsx` | Form **Trạm cân AI** (`/phieu-bao-cao`) và **Trạm cân QR** (`/tram-can-qr`) — ghi thêm dòng vào `can_tu_dong`, không mở trạm ngoài |
 | `src/components/CanTuDongPrintSheet.tsx` | Mẫu in: danh sách SP · khối **Tổng hợp nhựa** |
 | `src/utils/canTuDongExcel.ts` | Xuất Excel theo bộ lọc đang chọn |

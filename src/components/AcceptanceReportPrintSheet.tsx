@@ -34,6 +34,7 @@ export type AcceptanceReportSource = {
   so_luong: number | null;
   trong_luong?: number | null;
   don_vi_trong_luong?: string;
+  ghi_chu?: string | null;
 };
 
 export type AcceptancePrintLine = {
@@ -43,6 +44,8 @@ export type AcceptancePrintLine = {
   so_luong: number | null;
   trong_luong?: number | null;
   don_vi_trong_luong?: string;
+  /** Ghi chú đã nhập trên từng dòng báo cáo. */
+  ghi_chu?: string;
   /** Thành phẩm / Gia công / SP lỗi / SP rác — dùng tách bảng lỗi hỏng. */
   loai_vat_tu?: string;
 };
@@ -368,6 +371,14 @@ function mergeReportIntoLineBucket(acc: LineBucketAcc, report: AcceptanceReportS
     existing.trong_luong = (existing.trong_luong ?? 0) + weightKg;
     if (!existing.ten_sp && report.ten_sp) existing.ten_sp = report.ten_sp;
     if (!existing.loai_vat_tu && report.loai_vat_tu) existing.loai_vat_tu = report.loai_vat_tu;
+    const note = String(report.ghi_chu || '').trim();
+    if (note) {
+      const notes = String(existing.ghi_chu || '')
+        .split('\n')
+        .map(value => value.trim())
+        .filter(Boolean);
+      if (!notes.includes(note)) existing.ghi_chu = [...notes, note].join('\n');
+    }
     return;
   }
   const line: AcceptancePrintLine = {
@@ -377,7 +388,8 @@ function mergeReportIntoLineBucket(acc: LineBucketAcc, report: AcceptanceReportS
     so_luong: report.so_luong,
     trong_luong: weightKg > 0 ? weightKg : null,
     don_vi_trong_luong: report.don_vi_trong_luong || 'Kg',
-    loai_vat_tu: report.loai_vat_tu
+    loai_vat_tu: report.loai_vat_tu,
+    ghi_chu: String(report.ghi_chu || '').trim()
   };
   acc.lineMap.set(lineKey, line);
   acc.lineOrder.push(lineKey);
@@ -664,11 +676,16 @@ export function AcceptanceReportPrintSheet({
     isAcceptanceHangLoiHongTabLoai(line.loai_vat_tu)
   );
   const defectGroupKg = DEFECT_GROUPS.map(() => 0);
+  const defectGroupNotes = DEFECT_GROUPS.map(() => [] as string[]);
   let defectTotalKg = 0;
   for (const line of defectLines) {
+    const gi = defectGroupIndex(line);
+    const note = String(line.ghi_chu || '').trim();
+    if (gi >= 0 && note && !defectGroupNotes[gi].includes(note)) {
+      defectGroupNotes[gi].push(note);
+    }
     const q = getDefectLineQty(line);
     if (!q) continue;
-    const gi = defectGroupIndex(line);
     if (gi >= 0) defectGroupKg[gi] += q.value;
     defectTotalKg += q.value;
   }
@@ -784,6 +801,7 @@ export function AcceptanceReportPrintSheet({
                   <th className="col-side-stt">STT</th>
                   <th>Tên hàng lỗi hỏng</th>
                   <th className="col-side-qty">Số lượng (Kg)</th>
+                  <th>Ghi chú</th>
                 </tr>
               </thead>
               <tbody>
@@ -792,10 +810,11 @@ export function AcceptanceReportPrintSheet({
                     <td className="center">{index + 1}</td>
                     <td>{name}</td>
                     <td className="right">{defectGroupKg[index] > 0 ? formatKgPlain(defectGroupKg[index]) : ''}</td>
+                    <td className="acceptance-nk-sx-print-defect-note">{defectGroupNotes[index].join('; ')}</td>
                   </tr>
                 ))}
                 <tr className="acceptance-nk-sx-print-total-row">
-                  <td colSpan={2} className="right strong">
+                  <td colSpan={3} className="right strong">
                     Tổng
                   </td>
                   <td className="right strong">{defectTotalKg > 0 ? formatKgPlain(defectTotalKg) : ''}</td>

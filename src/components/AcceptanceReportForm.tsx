@@ -263,6 +263,8 @@ function findProductOption(code: string, options: ProductSelectOption[]) {
 
 /** Mã chỉ dùng Hàng hỏng / SP rác — không cho chọn trên tab Sản lượng (Thành phẩm · Gia công). */
 function isForbiddenSanLuongProductCode(code: string, name = '') {
+  const productCode = String(autoReportGroupCode(code) || code).trim().toUpperCase();
+  if (productCode.startsWith('MT')) return true;
   const compact = String(autoReportGroupCode(code) || code)
     .trim()
     .toUpperCase()

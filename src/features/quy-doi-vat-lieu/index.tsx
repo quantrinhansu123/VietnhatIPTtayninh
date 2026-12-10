@@ -14,12 +14,9 @@ import {
   TableEmptyRow,
   TablePagination
 } from '../../components/shared/table';
-import { getProductionShiftOptions, normalizeShiftSettings, shiftNamesMatch, type ShiftSetting } from '../../utils/shiftSettings';
-import { parseProductionOrderFilterDate } from '../cai-dat-thoi-gian';
-import { orderMachineMatches } from './orderMachine';
+import { getProductionShiftOptions, normalizeShiftSettings, type ShiftSetting } from '../../utils/shiftSettings';
 import { AddDestDialog } from './AddDestDialog';
 import { compareCutLengths } from './cutLength.mjs';
-import { normalizeProductionOrders, type ProductionOrderRow } from '../ke-hoach-san-xuat';
 import { SubstituteDialog } from './SubstituteDialog';
 import {
   buildDestHintsFromProducts,
@@ -70,7 +67,6 @@ type DestinationDraft = {
 };
 
 type FormDraft = {
-  lenh_sx_id: string;
   ngay: string;
   ca: string;
   ma_may: string;
@@ -98,7 +94,6 @@ function newDestinationDraft(partial?: Partial<DestinationDraft>): DestinationDr
 }
 
 const emptyDraft = (): FormDraft => ({
-  lenh_sx_id: '',
   ngay: '',
   ca: '',
   ma_may: '',
@@ -177,7 +172,6 @@ function siblingRowsFor(row: ConversionRow, all: ConversionRow[]) {
 function draftFromGroup(rows: ConversionRow[]): FormDraft {
   const first = rows[0];
   return {
-    lenh_sx_id: first.lenh_sx_id || '',
     ngay: first.ngay,
     ca: first.ca,
     ma_may: first.ma_may,
@@ -256,7 +250,7 @@ function SourceMaterialTable({
 
   return (
     <div className="min-w-0">
-      <h5 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-700">Vật tư gốc (hàng chưa cắt)</h5>
+      <h5 className="mb-2 flex min-h-7 items-center text-xs font-bold uppercase tracking-wide text-slate-700">Vật tư gốc (hàng chưa cắt)</h5>
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <table className="min-w-[980px] w-full border-collapse text-left text-xs">
           <thead className="bg-slate-900 text-white">
@@ -436,7 +430,7 @@ function DestinationMaterialTable({
 
   return (
     <div className="min-w-0">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex min-h-7 flex-wrap items-center justify-between gap-2">
         <h5 className="text-xs font-bold uppercase tracking-wide text-slate-700">Vật tư quy đổi (hàng sau cắt)</h5>
         {canAdd && (
           <button
@@ -678,8 +672,6 @@ export default function MaterialConversionPanel({
   const [materialsError, setMaterialsError] = useState('');
   const [materialsRevision, setMaterialsRevision] = useState(0);
   const [products, setProducts] = useState<ProductHintRow[]>([]);
-  const [orders, setOrders] = useState<ProductionOrderRow[]>([]);
-  const [ordersError, setOrdersError] = useState('');
   const [productsRevision, setProductsRevision] = useState(0);
   const [shiftSettings, setShiftSettings] = useState<ShiftSetting[]>([]);
   const [machines, setMachines] = useState<MachineOption[]>([]);
@@ -719,27 +711,6 @@ export default function MaterialConversionPanel({
     return found.name && found.name !== found.code ? `${found.code} · ${found.name}` : found.code;
   };
   const shiftLabel = (code: string) => shiftOptions.find(item => item.value === code)?.label || code;
-  const matchingOrders = useMemo(() => orders.filter(order =>
-    parseProductionOrderFilterDate(order.startDate) === draft.ngay &&
-    shiftNamesMatch(order.shift, draft.ca) &&
-    orderMachineMatches(draft.ma_may, order.machine !== '-' ? order.machine : order.position)
-  ), [orders, draft.ngay, draft.ca, draft.ma_may]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const res = await fetch('/api/lenh-sx', { signal: controller.signal });
-        const data = await res.json();
-        if (!res.ok || data.error) throw new Error(data.error || 'Không tải được lệnh sản xuất.');
-        if (!controller.signal.aborted) { setOrders(normalizeProductionOrders(data)); setOrdersError(''); }
-      } catch (err) {
-        if (!controller.signal.aborted) setOrdersError(err instanceof Error ? err.message : 'Không tải được lệnh sản xuất.');
-      }
-    })();
-    return () => controller.abort();
-  }, []);
-
   useEffect(() => {
     const controller = new AbortController();
     setMaterialsLoading(true);
@@ -969,14 +940,6 @@ export default function MaterialConversionPanel({
       setError('Chọn Máy trước khi lưu.');
       return;
     }
-    if (!draft.lenh_sx_id && editingIds.length === 0) {
-      setError('Chọn lệnh sản xuất cho phiếu cắt lõi.');
-      return;
-    }
-    if (draft.lenh_sx_id && !matchingOrders.some(order => order.id === draft.lenh_sx_id)) {
-      setError('Lệnh sản xuất không khớp ngày, ca và máy; vui lòng chọn lại.');
-      return;
-    }
     if (materialsLoading || materialsError || !materialByCode.has(draft.vat_tu_goc)) {
       setError('Vui lòng chọn Vật tư gốc từ danh mục Kho NVL.');
       return;
@@ -997,7 +960,6 @@ export default function MaterialConversionPanel({
       ngay: draft.ngay,
       ca: draft.ca,
       ma_may: draft.ma_may,
-      lenh_sx_id: draft.lenh_sx_id || null,
       vat_tu_goc: draft.vat_tu_goc,
       so_luong_goc: draft.so_luong_goc,
       chieu_dai_goc: srcLen,
@@ -1056,7 +1018,6 @@ export default function MaterialConversionPanel({
             ngay: input.ngay,
             ca: input.ca,
             ma_may: input.ma_may,
-            lenh_sx_id: input.lenh_sx_id,
             vat_tu_goc: input.vat_tu_goc,
             so_luong_goc: input.so_luong_goc,
             khoi_luong_goc: input.khoi_luong_goc,
@@ -1206,13 +1167,8 @@ export default function MaterialConversionPanel({
           </fieldset>
         </div>
       </div>
-      <div className="mt-3 min-w-0 text-xs font-semibold text-slate-700">
-        <span>Lệnh sản xuất {editingIds.length === 0 ? '*' : '(phiếu cũ có thể chưa gắn)'}</span>
-        <FilterCombobox label="Chọn lệnh sản xuất" value={draft.lenh_sx_id || 'all'} options={matchingOrders.map(order => order.id)} includeAll={false} compact className="mt-1 w-full" searchPlaceholder="Tìm mã lệnh, sản phẩm…" formatOption={id => { const order = orders.find(item => item.id === id); return order ? `${order.code} · ${order.productCode} · ${order.startDate} · ${order.machine} · ${order.shift}` : id; }} onChange={id => setDraft(prev => ({ ...prev, lenh_sx_id: id }))} />
-        {!ordersError && draft.ngay && draft.ca && draft.ma_may && matchingOrders.length === 0 && <p className="mt-1 text-amber-700">Không tìm thấy lệnh khớp ngày, ca và máy.</p>}
-        {ordersError && <p role="alert" className="mt-1 text-rose-700">{ordersError}</p>}
-      </div>
       <div className="mt-3 space-y-3">
+        <div className="grid grid-cols-2 items-start gap-3">
         <SourceMaterialTable
           selectLabel={materialsLoading ? 'Đang tải Kho NVL…' : 'Chọn vật tư gốc'}
           code={draft.vat_tu_goc}
@@ -1273,12 +1229,17 @@ export default function MaterialConversionPanel({
           onSubstitute={setSubstituteCode}
           onAddNew={() => setShowAddDest(true)}
         />
+        </div>
         {showAddDest && (
           <AddDestDialog
             materials={materials}
             materialsLoading={materialsLoading}
             sourceCode={draft.vat_tu_goc || undefined}
             sourceLengthCm={sourceLengthForHints}
+            sourceWeightKg={
+              parseDraftQuantity(draft.trong_luong_tren_cai_goc) ??
+              materialSpecs(materialByCode.get(draft.vat_tu_goc)).unitWeight
+            }
             suggestedDinhMucFor={code => {
               const hint = destHints.find(item => item.code === code);
               return hint?.suggestedDinhMuc ?? null;
@@ -1286,6 +1247,9 @@ export default function MaterialConversionPanel({
             onClose={() => setShowAddDest(false)}
             onAdded={result => {
               applyDestinationRow(result.code, result.dinhMuc, result.chieuDai);
+              for (const extra of result.extraDestinations ?? []) {
+                applyDestinationRow(extra.code, extra.dinhMuc, extra.chieuDai);
+              }
               setShowAddDest(false);
               if (result.createdInKho) setMaterialsRevision(n => n + 1);
               // Tải lại SP để khối gợi ý cập nhật thành phần vừa thêm.
@@ -1353,14 +1317,13 @@ export default function MaterialConversionPanel({
         <TableHeadCell align="right">TL đích</TableHeadCell>
         <TableHeadCell align="center">Thao tác</TableHeadCell>
       </TableHead>
-      <TableBody>{loading ? <TableEmptyRow colSpan={16}>Đang tải…</TableEmptyRow> : groupedList.length === 0 ? <TableEmptyRow colSpan={16}>Chưa có quy đổi khớp bộ lọc Ngày · Ca · Máy.</TableEmptyRow> : groupedList.flatMap(group => {
+      <TableBody>{loading ? <TableEmptyRow colSpan={15}>Đang tải…</TableEmptyRow> : groupedList.length === 0 ? <TableEmptyRow colSpan={15}>Chưa có quy đổi khớp bộ lọc Ngày · Ca · Máy.</TableEmptyRow> : groupedList.flatMap(group => {
         const first = group[0];
         return group.map((row, index) => (
           <TableRow key={row.id}>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? formatDisplayDate(row.ngay) : ''}</td>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? shiftLabel(row.ca) : ''}</td>
             <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? machineLabel(row.ma_may) : ''}</td>
-            <td className="px-3 py-3 text-sm whitespace-nowrap">{index === 0 ? (row.lenh_sx_id ? orders.find(order => order.id === row.lenh_sx_id)?.code || 'Không tìm thấy lệnh' : 'Chưa gắn') : ''}</td>
             <td className="px-3 py-3 text-sm">{index === 0 ? materialLabel(row.vat_tu_goc) : ''}</td>
             <td className="px-3 py-3 text-right font-mono text-sm">
               {index === 0 ? formatWeightCell(row.chieu_dai_goc) : ''}

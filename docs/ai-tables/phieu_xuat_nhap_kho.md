@@ -33,7 +33,7 @@
 
 **Lịch sử — Tải Excel:** Lọc **Ngày**, tick phiếu (checkbox đầu ngày / từng phiếu). Nút **Tải Excel** mở popup rồi gom dòng theo mã hàng (+ ĐVT).
 
-**Lịch sử — Xem phiếu:** cột Thao tác có nút **Xem** trực tiếp, cạnh menu dấu ba chấm, trên cả tab Xuất/Nhập và desktop/mobile. Dùng `setDetailSlipCode` mở modal chi tiết sẵn có, không sửa/chốt/in phiếu. Cột Thao tác desktop rộng 112px để đủ chỗ hai nút.
+**Lịch sử — Xem phiếu:** menu ba chấm ở cột Thao tác chứa **Xem**, **Sửa phiếu** (khi được sửa + phiếu chưa in), **In phiếu** và **Xóa phiếu** trên cả tab Xuất/Nhập và desktop/mobile. **Xem** dùng `setDetailSlipCode` mở modal chi tiết. Cột Thao tác desktop rộng 80px. **Xóa** dùng `handleDeleteSlip` → confirm → `DELETE /api/kho/phieu/:slipCode`; thiếu quyền Xóa đúng nhóm kho thì hiện lỗi, không xóa.
 
 - **Xuất kho:** Kho `KSX`, TK Nợ `154`, TK Có `152`, THCP `168B`, KMCP `NVLTT`; đơn giá từng dòng lấy từ **Bảng giá NVL** (`/bang-gia-nvl` / `kho_nvl.don_gia`), trừ khi ghi đè một giá chung.
 - **Nhập kho:** Kho `KTP`, TK Nợ `155`, TK Có `154`, Lệnh SX (trống), KMCP (trống), THCP `12NP`, Tên đối tượng (gợi ý máy nếu 1 máy); đơn giá/thành tiền lấy từ **Bảng giá NVL**, không có thì mới lấy từ phiếu; ghi đè thủ công vẫn áp dụng mọi dòng.
@@ -83,3 +83,5 @@ Kho vật tư và Kho thành phẩm do 2 người khác nhau phụ trách → t�
 `scripts/sync-kho-nvl-from-phieu.mjs` — đồng bộ tồn kho từ phiếu.
 
 Ghi chú từng dòng NVL: `lineNote` -> `nhap_kho.ghi_chu_dong` / `xuat_kho.ghi_chu_dong`; hiển thị trong chi tiết lịch sử và giữ khi sửa. DB hiện tại chạy `supabase-kho-ghi-chu-dong.sql`.
+
+**Lịch sử — cập nhật:** Mặc định tải hôm nay theo giờ Việt Nam ±2 ngày, gửi `from`/`to` để lọc tại DB. Có thể chọn khoảng khác; **Xóa lọc** trở về ±2 ngày. Trang riêng một phiếu vẫn truy vấn theo mã, không giới hạn ngày. **Xem**, **Sửa**, **Xóa** và **In** nằm chung trong menu thao tác ba chấm trên desktop/mobile, giữ xác nhận và quyền hiện có; cột thao tác rộng 80px.

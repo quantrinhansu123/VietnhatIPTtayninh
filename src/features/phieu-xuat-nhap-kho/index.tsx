@@ -6264,14 +6264,25 @@ export function WarehouseSlipPanel({
 }
 
 const HISTORY_ROW_GRID =
-  'grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[28px_minmax(0,1fr)_70px_90px_90px_150px_120px_112px]';
+  'grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[28px_minmax(0,1fr)_70px_90px_90px_150px_120px_80px]';
 /** Phiếu xuất thành phẩm không hiện cột Ca, Máy. */
 const HISTORY_ROW_GRID_NO_SHIFT_MACHINE =
-  'grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[28px_minmax(0,1fr)_70px_90px_120px_112px]';
+  'grid-cols-[auto_minmax(0,1fr)_auto] md:grid-cols-[28px_minmax(0,1fr)_70px_90px_120px_80px]';
 
 function formatWarehouseHistoryDay(day: string) {
   const [y, m, d] = day.split('-');
   return y && m && d ? `${d}/${m}/${y}` : day || '—';
+}
+
+function warehouseHistoryDefaultDates() {
+  // Vietnam calendar date, independent of the browser's timezone.
+  const today = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const offset = (days: number) => {
+    const date = new Date(today);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  };
+  return { from: offset(-2), to: offset(2) };
 }
 
 export function WarehouseHistoryPanel({
@@ -6318,8 +6329,9 @@ export function WarehouseHistoryPanel({
   const [selectedType, setSelectedType] = useState<WarehouseSlipType>(() =>
     initialSlipType === 'xuat' ? 'xuat' : 'nhap'
   );
-  const [fromDate, setFromDate] = useState(() => initialFilters?.dateFrom?.trim() || '');
-  const [toDate, setToDate] = useState(() => initialFilters?.dateTo?.trim() || '');
+  const [defaultDates] = useState(warehouseHistoryDefaultDates);
+  const [fromDate, setFromDate] = useState(() => initialFilters?.dateFrom?.trim() || defaultDates.from);
+  const [toDate, setToDate] = useState(() => initialFilters?.dateTo?.trim() || defaultDates.to);
   const [filterShift, setFilterShift] = useState(() => {
     const shift = initialFilters?.shift?.trim() || '';
     return !shift || shift === 'all' ? '' : shift;
@@ -6688,15 +6700,16 @@ export function WarehouseHistoryPanel({
   // Kho thành phẩm lỗi: không đối chiếu Cân AI, không gom theo lệnh xuất hàng.
   const isDefectiveHistory = isDefectiveFinishedGoodsWarehouseName(selectedWarehouseName);
   const hasActiveFilters =
-    Boolean(fromDate) ||
-    Boolean(toDate) ||
+    fromDate !== defaultDates.from ||
+    toDate !== defaultDates.to ||
     Boolean(filterShift) ||
     Boolean(filterMachine) ||
     Boolean(searchText);
 
   const resetFilters = () => {
-    setFromDate('');
-    setToDate('');
+    const dates = warehouseHistoryDefaultDates();
+    setFromDate(dates.from);
+    setToDate(dates.to);
     setFilterShift('');
     setFilterMachine('');
     setSearchText('');
@@ -8016,19 +8029,30 @@ export function WarehouseHistoryPanel({
                       {hideShiftMachine ? null : <span className="text-xs font-semibold text-zinc-800 max-md:hidden">{slip.header.machine || '—'}</span>}
                       <span className="text-xs font-semibold text-zinc-600 max-md:hidden">{slip.header.createdBy || '—'}</span>
                       <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setDetailSlipCode(slip.slipCode)}
-                          aria-label={`Xem phiếu ${slip.slipCode}`}
-                          aria-haspopup="dialog"
-                          title="Xem chi tiết phiếu"
-                          className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-sky-200 bg-white px-2 text-xs font-bold text-sky-700 transition hover:bg-sky-50"
-                        >
-                          <Eye className="h-4 w-4" />
-                          Xem
-                        </button>
                         <RowActionsMenu label={`Thao tác phiếu ${slip.slipCode}`}>
                           <div className="flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setDetailSlipCode(slip.slipCode)}
+                              aria-label={`Xem phiếu ${slip.slipCode}`}
+                              aria-haspopup="dialog"
+                              title="Xem chi tiết phiếu"
+                              className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-sky-200 bg-white px-2 text-xs font-bold text-sky-700 transition hover:bg-sky-50"
+                            >
+                              <Eye className="h-4 w-4" />
+                              Xem
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSlip(slip.slipCode, slip.lines.length)}
+                              disabled={Boolean(deletingSlipCode) || isBulkDeleting}
+                              aria-label={`Xóa phiếu ${slip.slipCode}`}
+                              title="Xóa phiếu"
+                              className="inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white px-2 text-xs font-bold text-rose-600 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                              Xóa
+                            </button>
                             {canEdit && canEditWarehouseHistorySlip(slip.header.slipType, slip.header.warehouseKind, slip.header.daIn) ? (
                               <button type="button" onClick={() => handleEditSlip(slip.slipCode)} title="Sửa phiếu" className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-amber-700 transition hover:bg-amber-50">
                                 <Pencil className="h-4 w-4" />

@@ -21211,6 +21211,40 @@ export function createApp() {
     });
   }
 
+  async function loadFinishedGoodsStockLines(
+    loaiPhieu: 'nhap' | 'xuat',
+    tenKho: string | null,
+    denNgay: string | null,
+    includeSlipDetails = false
+  ) {
+    if (!supabaseKho) throw new Error(`Chưa cấu hình DB kho (${SUPABASE_KHO_DB_LABEL}).`);
+    const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
+    const headerColumns = includeSlipDetails ? WAREHOUSE_HEADER_SELECT : 'ma_phieu, ngay, kho';
+    const lineColumns = 'id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong';
+    const [headerRows, lineRows] = await Promise.all([
+      fetchAllPagesParallel(withCount => {
+        let query = supabaseKho.from(headerTable)
+          .select(headerColumns, withCount ? { count: 'exact' } : undefined)
+          .eq('da_xoa', false)
+          .order('ma_phieu');
+        if (tenKho) query = query.eq('kho', tenKho);
+        if (denNgay) query = query.lte('ngay', denNgay);
+        return query.or('treo.is.null,treo.eq.false');
+      }),
+      fetchAllPagesParallel(withCount => supabaseKho
+        .from(lineTable)
+        .select(includeSlipDetails ? `${lineColumns}, created_at, ly_do` : lineColumns, withCount ? { count: 'exact' } : undefined)
+        .eq('loai', 'san_pham')
+        .order('id'))
+    ]);
+    const headers = new Map(headerRows.filter(row => row.ngay).map(row => [String(row.ma_phieu), row]));
+    return lineRows.flatMap(line => {
+      const header = headers.get(String(line.ma_phieu));
+      const code = String(line.ma_sp_quet ?? '').trim() || String(line.ma_sp ?? '').trim();
+      return header && code ? [{ line, header, code }] : [];
+    });
+  }
+
   // Tồn thành phẩm theo từng mã QR: nhap_kho/xuat_kho (+ header phieu_nhap/phieu_xuat) ở DB kho.
   // Tồn đầu kỳ = nhập - xuất của mọi ngày trước tuNgay, nên tồn đầu hôm sau = tồn cuối hôm trước.
   async function loadTonKhoSanPhamFromKho(
@@ -21218,57 +21252,29 @@ export function createApp() {
     tuNgay: string | null,
     denNgay: string | null
   ): Promise<TonKhoGopRow[]> {
-    if (!supabaseKho) throw new Error(`Chưa cấu hình DB kho (${SUPABASE_KHO_DB_LABEL}).`);
-    const pageSize = 1000;
     const rowsByCode = new Map<string, TonKhoGopRow>();
     await Promise.all((['nhap', 'xuat'] as const).map(async loaiPhieu => {
-      const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
-      const headers = new Map<string, { ngay: string; kho: string }>();
-      // Phiếu và dòng đọc đồng thời; mỗi bên đọc các trang song song.
-      const [headerRows, lineRows] = await Promise.all([
-        fetchAllPagesParallel(withCount => {
-          let query = supabaseKho.from(headerTable).select('ma_phieu, ngay, kho, treo', withCount ? { count: 'exact' } : undefined).eq('da_xoa', false).order('ma_phieu');
-          if (tenKho) query = query.eq('kho', tenKho);
-          if (denNgay) query = query.lte('ngay', denNgay);
-          return query;
-        }, pageSize),
-        fetchAllPagesParallel(withCount => supabaseKho
-          .from(lineTable)
-          .select('id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong', withCount ? { count: 'exact' } : undefined)
-          .eq('loai', 'san_pham')
-          .order('id'), pageSize)
-      ]);
-      for (const row of headerRows) {
-        if (row.treo) continue;
-        headers.set(String(row.ma_phieu), { ngay: String(row.ngay ?? '').slice(0, 10), kho: String(row.kho ?? '').trim() });
-      }
-      {
-        const data = lineRows;
-        for (const line of data) {
-          const header = headers.get(String(line.ma_phieu));
-          if (!header || !header.ngay) continue;
-          const code = String(line.ma_sp_quet ?? '').trim() || String(line.ma_sp ?? '').trim();
-          if (!code) continue;
-          const qty = Number(line.so_luong) || 0;
-          let row = rowsByCode.get(code);
-          if (!row) {
-            row = {
-              ma: code,
-              ten: String(line.ten_sp ?? '').trim() || code,
-              don_vi: String(line.don_vi ?? '').trim() || null,
-              ten_kho: header.kho || tenKho,
-              ton_dau_ky: 0,
-              nhap_trong_ky: 0,
-              xuat_trong_ky: 0,
-              ton_cuoi_ky: 0
-            };
-            rowsByCode.set(code, row);
-          }
-          const signed = loaiPhieu === 'nhap' ? qty : -qty;
-          if (tuNgay && header.ngay < tuNgay) row.ton_dau_ky += signed;
-          else if (loaiPhieu === 'nhap') row.nhap_trong_ky += qty;
-          else row.xuat_trong_ky += qty;
+      const stockLines = await loadFinishedGoodsStockLines(loaiPhieu, tenKho, denNgay);
+      for (const { line, header, code } of stockLines) {
+        const qty = Number(line.so_luong) || 0;
+        let row = rowsByCode.get(code);
+        if (!row) {
+          row = {
+            ma: code,
+            ten: String(line.ten_sp ?? '').trim() || code,
+            don_vi: String(line.don_vi ?? '').trim() || null,
+            ten_kho: String(header.kho ?? '').trim() || tenKho,
+            ton_dau_ky: 0,
+            nhap_trong_ky: 0,
+            xuat_trong_ky: 0,
+            ton_cuoi_ky: 0
+          };
+          rowsByCode.set(code, row);
         }
+        const signed = loaiPhieu === 'nhap' ? qty : -qty;
+        if (tuNgay && String(header.ngay).slice(0, 10) < tuNgay) row.ton_dau_ky += signed;
+        else if (loaiPhieu === 'nhap') row.nhap_trong_ky += qty;
+        else row.xuat_trong_ky += qty;
       }
     }));
     return [...rowsByCode.values()].map(row => ({
@@ -21600,23 +21606,26 @@ export function createApp() {
       const codeKey = normalizeWarehouseMovementCode(ma);
       const isProduct = loaiKho === 'san_pham';
 
-      const rows = await loadWarehouseMovementsFromKho({
-        loaiPhieu: loai,
-        loaiKho,
-        tenKho: tenKho || undefined,
-        toDate: today,
-        treo: false
-      });
-
-      const matchesCode = (row: Record<string, any>) => {
-        const candidates = isProduct
-          ? [row.ma_sp, row.ma_sp_quet]
-          : [row.ma_npl, row.ma_sp];
-        return candidates.some(value => {
-          const actual = normalizeWarehouseMovementCode(value);
-          return Boolean(actual) && (actual === codeKey || actual.startsWith(`${codeKey}_`) || actual.startsWith(`${codeKey}-`));
-        });
-      };
+      const rows = isProduct
+        ? (await loadFinishedGoodsStockLines(loai, tenKho, today, true))
+            .filter(({ code }) => extractTonKhoPrefix(code) === ma)
+            .map(({ line, header, code }) => ({
+              ...mapKhoLineToMovement(line, header, loai),
+              ma_sp: code,
+              ten_sp: line.ten_sp || ten
+            }))
+        : (await loadWarehouseMovementsFromKho({
+            loaiPhieu: loai,
+            loaiKho,
+            tenKho: tenKho || undefined,
+            toDate: today,
+            treo: false
+          })).filter(row =>
+            [row.ma_npl, row.ma_sp].some(value => {
+              const actual = normalizeWarehouseMovementCode(value);
+              return Boolean(actual) && (actual === codeKey || actual.startsWith(`${codeKey}_`) || actual.startsWith(`${codeKey}-`));
+            })
+          );
 
       const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -21648,7 +21657,6 @@ export function createApp() {
       };
 
       const movements = rows
-        .filter(matchesCode)
         .map(row => {
           const when = resolveNgayGio(row);
           return {
@@ -21760,7 +21768,9 @@ export function createApp() {
         loai_kho: loaiKho,
         ten_kho: tenKho,
         den_ngay: today,
-        tong: round3(days.reduce((sum, day) => sum + day.tong, 0)),
+        tong: isProduct
+          ? round3(movements.reduce((sum, line) => sum + line.so_luong, 0))
+          : round3(days.reduce((sum, day) => sum + day.tong, 0)),
         so_phieu: days.reduce((sum, day) => sum + day.so_phieu, 0),
         so_dong: movements.length,
         days,

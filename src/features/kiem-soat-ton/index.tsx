@@ -195,7 +195,10 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
     if (tenKho) params.set('ten_kho', tenKho);
     void (async () => {
       try {
-        const response = await fetch(`/api/kiem-soat-ton?${params.toString()}`, { signal: controller.signal });
+        const response = await fetch(`/api/kiem-soat-ton?${params.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal
+        });
         const json = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(json.error || 'Không thể tải dữ liệu kiểm soát tồn.');
         setData(parseControlData(json));
@@ -301,10 +304,11 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
       ten: detailTarget.item.ten || ''
     });
     if (tenKho) params.set('ten_kho', tenKho);
-    else if (detailTarget.item.ten_kho) params.set('ten_kho', detailTarget.item.ten_kho);
+    else if (loaiKho === 'nvl' && detailTarget.item.ten_kho) params.set('ten_kho', detailTarget.item.ten_kho);
     void (async () => {
       try {
         const response = await fetch(`/api/kiem-soat-ton/chi-tiet?${params.toString()}`, {
+          cache: 'no-store',
           signal: controller.signal
         });
         const json = await response.json().catch(() => ({}));
@@ -319,7 +323,12 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
           den_ngay: json.den_ngay,
           days: Array.isArray(json.days) ? json.days : []
         };
+        if (controller.signal.aborted) return;
         setDetailData(payload);
+        const displayedTotal = Number(detailTarget.item[detailTarget.loai]) || 0;
+        if (payload.tong !== displayedTotal) {
+          setReloadNonce(value => value + 1);
+        }
         if (payload.days.length === 1) setExpandedDay(payload.days[0].ngay);
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;

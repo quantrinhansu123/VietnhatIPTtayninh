@@ -27,15 +27,22 @@ export const TAB_ACCESS_ALIASES: Record<string, string> = {
   'work-diary': 'report-lists',
   /** Trang chi tiết đơn hàng (mở tab mới) dùng chung quyền với danh sách đơn hàng. */
   'orders-detail': 'orders',
-  /** Trả kho NVL dùng chung quyền phiếu xuất nhập kho - Vật tư. */
+  /** Quyền cũ chỉ có Phiếu XNK - Vật tư vẫn mở được Trả kho NVL. */
   'tra-kho-nvl': 'warehouse-slip-vat-tu'
 };
+
+/** Toàn bộ menu con Quản Đốc — ai có hub hoặc bất kỳ mục Quản Đốc đều được full. */
+function factoryQuanDocChildTabs(): string[] {
+  const group = STAFF_MENU_VIEW_TREE.find(item => item.menu === 'factory-quan-doc');
+  return (group?.children ?? []).map(child => String(child.tab)).filter(Boolean);
+}
 
 /**
  * Hub trong cây Phân quyền (Công nhân / Quản Đốc) ≠ từng card bên trong.
  * Có quyền hub → được xem các tab card thuộc hub đó.
  */
 export const HUB_IMPLIED_TABS: Record<string, readonly string[]> = {
+  'factory-quan-doc': factoryQuanDocChildTabs(),
   'report-forms': [
     'machine-nvl-report',
     'material-request',
@@ -89,6 +96,16 @@ export function resolveAccessTab(tab: AppTab | string): string {
 /** Bổ sung tab card ẩn sau hub (report-forms / report-lists / …). */
 export function expandImpliedHubTabs(tabs: Set<string>): Set<string> {
   const out = new Set(tabs);
+
+  // Quản Đốc: có hub hoặc bất kỳ menu con → mở full nhóm Quản Đốc.
+  const quanDocChildren = factoryQuanDocChildTabs();
+  const hasQuanDoc =
+    out.has('factory-quan-doc') || quanDocChildren.some(tab => out.has(tab));
+  if (hasQuanDoc) {
+    out.add('factory-quan-doc');
+    for (const tab of quanDocChildren) out.add(tab);
+  }
+
   let changed = true;
   while (changed) {
     changed = false;
@@ -135,13 +152,22 @@ export function buildKnownPermissionTabSet(): Set<string> {
 export function hubHasAllowedChild(hubTab: string, allowed: Set<string>): boolean {
   if (allowed.has(hubTab)) return true;
   if (hubTab === 'inventory-catalog') {
-    return ['materials', 'products'].some(tab => allowed.has(tab));
+    return ['inventory-catalog', 'materials', 'products'].some(tab => allowed.has(tab));
   }
   // Hai route kho dùng chung giao diện, nhưng quyền nghiệp vụ phải giữ riêng theo loại kho.
   // Chỉ dùng phép suy ngược này để mở route; không đưa vào expandImpliedHubTabs vì quyền
   // warehouse-slip cũ tuyệt đối không được tự biến thành quyền sửa/xóa cả hai kho mới.
-  if (hubTab === 'warehouse-slip' || hubTab === 'warehouse-history' || hubTab === 'tra-kho-nvl') {
-    return ['warehouse-slip-vat-tu', 'warehouse-slip-thanh-pham'].some(tab => allowed.has(tab));
+  if (hubTab === 'warehouse-slip' || hubTab === 'warehouse-history') {
+    return (
+      allowed.has(hubTab) ||
+      ['warehouse-slip-vat-tu', 'warehouse-slip-thanh-pham'].some(tab => allowed.has(tab))
+    );
+  }
+  if (hubTab === 'tra-kho-nvl') {
+    return allowed.has('tra-kho-nvl') || allowed.has('warehouse-slip-vat-tu');
+  }
+  if (hubTab === 'damaged-goods-warehouse') {
+    return allowed.has('damaged-goods-warehouse') || allowed.has('warehouse-history');
   }
   const group = STAFF_MENU_VIEW_TREE.find(item => item.menu === hubTab);
   if (group) {

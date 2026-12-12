@@ -71,6 +71,7 @@ import { MaterialsInventoryPanel } from './features/kho-nvl';
 import { InventoryCatalogPanel } from './features/kho-hang';
 import { WarehouseSlipPanel, WarehouseHistoryPanel } from './features/phieu-xuat-nhap-kho';
 import { CustomersPanel } from './features/khach-hang';
+import { OrderSummaryPanel } from './features/tong-hop-don-hang';
 import { ShippingOrdersPanel } from './features/lenh-xuat-hang';
 import { SalesInvoicesPanel } from './features/phieu-ban-hang';
 import { OrdersPanel, OrderDetailPage } from './features/don-hang';
@@ -1762,6 +1763,8 @@ export default function App() {
               >
                 <CustomersPanel onBack={() => goBack('business')} />
               </motion.div>
+            ) : activeTab === 'order-summary' ? (
+              <OrderSummaryPanel onBack={() => goBack('factory-quan-doc')} />
             ) : activeTab === 'shipping-orders' ? (
               <motion.div
                 key="shipping-orders"

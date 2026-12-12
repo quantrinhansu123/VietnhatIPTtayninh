@@ -20,6 +20,8 @@ Helper tự sinh mã: `generateNextOrderCodeFromDb()` ~2924.
 |------|----------|
 | `src/features/don-hang/index.tsx` | Panel / logic chính |
 | `src/features/don-hang/OrderFormModal.tsx` | Modal thêm/sửa đơn (dùng chung với lệnh SX) |
+| `src/features/don-hang/DailyProductionSummary.tsx` | Bảng tổng hợp SP dọc × Sale ngang |
+| `src/features/tong-hop-don-hang/index.tsx` | Quản Đốc → `/nha-may/quan-doc/tong-hop-don-hang` — nguồn `GET /api/don-hang` + `DailyProductionSummary` (không còn tab trùng trong Đơn hàng) |
 | `src/features/_shared/orderHelpers.ts` | Panel / logic chính |
 | `src/App.tsx` | Shell routing — import panel, không chứa logic bảng |
 | `src/features/_shared/` | Helper dùng chung (storage, hr, recordHelpers) |

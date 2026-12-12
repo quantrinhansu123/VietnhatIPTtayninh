@@ -21,7 +21,7 @@ const PRIMARY_ADMIN_USERNAME_ALIASES = new Set([
   'itvietnhattn2026@gmail.com'
 ]);
 
-/** Cây menu cha / con dùng cấp quyền (đồng bộ cấu trúc menu app) */
+/** Cây menu cha / con dùng cấp quyền (đồng bộ PRIMARY_NAV_GROUPS / menu hub app) */
 export const STAFF_MENU_VIEW_TREE: StaffViewGroup[] = [
   {
     menu: 'quan-tri',
@@ -58,6 +58,7 @@ export const STAFF_MENU_VIEW_TREE: StaffViewGroup[] = [
     menu: 'factory-quan-doc',
     label: 'Quản Đốc',
     children: [
+      { tab: 'order-summary', label: 'Tổng hợp đơn hàng' },
       { tab: 'bao-cao-ngay', label: 'Báo cáo ngày' },
       { tab: 'dashboard-auto', label: 'Báo cáo mới' },
       { tab: 'production-plan-history', label: 'Kế hoạch sản xuất' },
@@ -92,10 +93,14 @@ export const STAFF_MENU_VIEW_TREE: StaffViewGroup[] = [
     label: 'Kho',
     children: [
       { tab: 'quan-ly-kho', label: 'Danh mục kho' },
+      { tab: 'inventory-catalog', label: 'Kho hàng' },
       { tab: 'materials', label: 'Kho nguyên vật liệu' },
       { tab: 'products', label: 'Kho thành phẩm' },
-      { tab: 'warehouse-slip-vat-tu', label: 'Phiếu xuất nhập kho - Vật tư' },
-      { tab: 'warehouse-slip-thanh-pham', label: 'Phiếu xuất nhập kho - Thành phẩm' },
+      { tab: 'damaged-goods-warehouse', label: 'Kho hàng hỏng' },
+      { tab: 'warehouse-slip', label: 'Phiếu xuất nhập kho' },
+      { tab: 'warehouse-slip-vat-tu', label: 'Phiếu XNK - Vật tư' },
+      { tab: 'warehouse-slip-thanh-pham', label: 'Phiếu XNK - Thành phẩm' },
+      { tab: 'tra-kho-nvl', label: 'Trả kho NVL' },
       { tab: 'kiem-kho', label: 'Kiểm kho' },
       { tab: 'tim-ma-loi', label: 'Tìm mã lỗi' },
       { tab: 'kiem-dinh-tem', label: 'Kiểm định tem' },
@@ -121,9 +126,12 @@ export const STAFF_MENU_VIEW_TREE: StaffViewGroup[] = [
     children: [
       { tab: 'materials', label: 'Kho NVL' },
       { tab: 'products', label: 'Sản phẩm' },
-      { tab: 'machines', label: 'Máy móc' },
-      { tab: 'warehouse-slip-vat-tu', label: 'Phiếu xuất nhập kho - Vật tư' },
-      { tab: 'warehouse-slip-thanh-pham', label: 'Phiếu xuất nhập kho - Thành phẩm' }
+      { tab: 'machines', label: 'Danh sách máy' },
+      { tab: 'production-orders', label: 'Lệnh sản xuất' },
+      { tab: 'warehouse-slip', label: 'Phiếu xuất nhập kho' },
+      { tab: 'tra-kho-nvl', label: 'Trả kho NVL' },
+      { tab: 'warehouse-history', label: 'Lịch sử xuất nhập kho' },
+      { tab: 'quan-ly-kho', label: 'Quản lý kho' }
     ]
   }
 ];

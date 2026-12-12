@@ -544,6 +544,13 @@ export const FACTORY_MENU_ITEMS: MenuCardConfig[] = [
 
 export const FACTORY_QUAN_DOC_MENU_ITEMS: MenuCardConfig[] = [
   {
+    title: 'Tổng hợp đơn hàng',
+    desc: 'Số lượng hàng đi theo ngày, sale và mã sản phẩm.',
+    icon: BarChart3,
+    icon3d: chartIncreasing3d,
+    tab: 'order-summary'
+  },
+  {
     title: 'Báo cáo ngày',
     desc: 'KPI sản xuất theo ngày, ca và máy.',
     icon: ClipboardList,
@@ -1053,6 +1060,7 @@ export const PRIMARY_NAV_GROUPS: {
     icon: Factory,
     tab: 'factory-quan-doc',
     children: [
+      { label: 'Tổng hợp đơn hàng', tab: 'order-summary' },
       { label: 'Báo cáo ngày', tab: 'bao-cao-ngay' },
       { label: 'Báo cáo mới', tab: 'dashboard-auto' },
       { label: 'Kế hoạch sản xuất', tab: 'production-plan-history' },
@@ -1175,6 +1183,7 @@ export const TAB_TITLE_MAP: Record<string, { group: string; sub: string }> = {
   'orders-detail': { group: 'Kinh doanh', sub: 'Chi tiết đơn hàng' },
   'customers': { group: 'Kinh doanh', sub: 'Khách hàng' },
   'shipping-orders': { group: 'Kinh doanh', sub: 'Lệnh giao / xuất hàng' },
+  'order-summary': { group: 'Quản Đốc', sub: 'Tổng hợp đơn hàng' },
   'sales-invoices': { group: 'Kinh doanh', sub: 'Phiếu bán hàng' },
   'production-orders': { group: 'Quản Đốc', sub: 'Lệnh sản xuất' },
   'production-order-detail': { group: 'Quản Đốc', sub: 'Chi tiết lệnh sản xuất' },

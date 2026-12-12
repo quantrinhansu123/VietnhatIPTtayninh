@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban, Copy, Eye, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
+import { Ban, Copy, Eye, FileSpreadsheet, Loader2, Pencil, Plus, Printer, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
 import { formatShippingQuantity, normalizeShippingQuantityText, parseShippingQuantity } from './quantity';
+import { ShippingDailyReportModal, ShippingDailyReportPrintSheet } from './ShippingDailyReportModal';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import { RepeatableLineRow, RepeatableLinesBlock } from '../../components/RepeatableLinesBlock';
 import { ShippingDeliveryPrintSheet } from '../../components/ShippingDeliveryPrintSheet';
@@ -11,7 +12,9 @@ import { ShippingWarehouseExportPrintSheet } from '../../components/ShippingWare
 import {
   waitForPrintImagesReady,
   enablePortraitPrintPage,
-  disablePortraitPrintPage
+  disablePortraitPrintPage,
+  enableLandscapePrintPage,
+  disableLandscapePrintPage
 } from '../../utils/printReady';
 import { pickText } from '../_shared/recordHelpers';
 import { parseOrderProductsFromRecord } from '../_shared/orderRecordHelpers';
@@ -498,6 +501,10 @@ export function ShippingOrdersPanel({
   const [pendingPrint, setPendingPrint] = useState(false);
   const [printingWarehouseOrders, setPrintingWarehouseOrders] = useState<ShippingOrder[]>([]);
   const [pendingWarehousePrint, setPendingWarehousePrint] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportOrders, setReportOrders] = useState<ShippingOrder[]>([]);
+  const [printingReportOrders, setPrintingReportOrders] = useState<ShippingOrder[]>([]);
+  const [pendingReportPrint, setPendingReportPrint] = useState(false);
   const defaultDateFrom = relativeDateIso(-SHIPPING_LIST_DEFAULT_LOOKBACK_DAYS);
   const defaultDateTo = relativeDateIso(SHIPPING_LIST_DEFAULT_LOOKAHEAD_DAYS);
 
@@ -675,6 +682,28 @@ export function ShippingOrdersPanel({
     setPendingWarehousePrint(true);
   };
 
+  const handleOpenDailyReport = () => {
+    const rowsForReport = filteredOrders.filter(order => selectedIds.includes(order.id));
+    if (rowsForReport.length === 0) {
+      showAppToast('Chọn ít nhất một lệnh xuất hàng để xem báo cáo.');
+      return;
+    }
+    setReportOrders(rowsForReport);
+    setReportOpen(true);
+  };
+
+  const closeDailyReport = () => {
+    if (pendingReportPrint) return;
+    setReportOpen(false);
+    setReportOrders([]);
+  };
+
+  const handlePrintDailyReport = () => {
+    if (reportOrders.length === 0) return;
+    setPrintingReportOrders(reportOrders);
+    setPendingReportPrint(true);
+  };
+
   const closePrintPreview = () => {
     if (pendingPrint) return;
     setPreviewOpen(false);
@@ -739,15 +768,43 @@ export function ShippingOrdersPanel({
   }, [pendingWarehousePrint, printingWarehouseOrders]);
 
   useEffect(() => {
+    if (!pendingReportPrint || printingReportOrders.length === 0) return;
+    let cancelled = false;
+    let printed = false;
+    document.body.classList.add('shipping-daily-report-print-active');
+    enableLandscapePrintPage('shipping-daily-report-print-page-a4', '6mm 6mm 6mm');
+    const timer = window.setTimeout(() => {
+      waitForPrintImagesReady().then(() => {
+        if (cancelled) return;
+        printed = true;
+        window.print();
+        setPendingReportPrint(false);
+      });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (!printed) {
+        document.body.classList.remove('shipping-daily-report-print-active');
+        disableLandscapePrintPage('shipping-daily-report-print-page-a4');
+      }
+    };
+  }, [pendingReportPrint, printingReportOrders]);
+
+  useEffect(() => {
     const handleAfterPrint = () => {
       document.body.classList.remove('shipping-delivery-print-active');
       document.body.classList.remove('shipping-warehouse-export-print-active');
+      document.body.classList.remove('shipping-daily-report-print-active');
       disablePortraitPrintPage('shipping-delivery-print-page-a4');
       disablePortraitPrintPage('shipping-warehouse-export-print-page-a4');
+      disableLandscapePrintPage('shipping-daily-report-print-page-a4');
       setPrintingOrders([]);
       setPendingPrint(false);
       setPrintingWarehouseOrders([]);
       setPendingWarehousePrint(false);
+      setPrintingReportOrders([]);
+      setPendingReportPrint(false);
     };
     window.addEventListener('afterprint', handleAfterPrint);
     return () => window.removeEventListener('afterprint', handleAfterPrint);
@@ -1197,6 +1254,20 @@ export function ShippingOrdersPanel({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={handleOpenDailyReport}
+            disabled={selectedVisibleIds.length === 0}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+            title={
+              selectedVisibleIds.length > 0
+                ? `Xem báo cáo số lượng hàng đi theo ngày (${selectedVisibleIds.length} lệnh)`
+                : 'Tick chọn lệnh xuất hàng rồi bấm xem báo cáo'
+            }
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Xem báo cáo{selectedVisibleIds.length > 0 ? ` (${selectedVisibleIds.length})` : ''}
+          </button>
+          <button
+            type="button"
             onClick={handlePrintSelected}
             disabled={selectedVisibleIds.length === 0}
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1580,6 +1651,22 @@ export function ShippingOrdersPanel({
       {printingWarehouseOrders.length > 0
         ? createPortal(
             <ShippingWarehouseExportPrintSheet orders={printingWarehouseOrders} />,
+            document.body
+          )
+        : null}
+
+      {reportOpen && reportOrders.length > 0 ? (
+        <ShippingDailyReportModal
+          orders={reportOrders}
+          onClose={closeDailyReport}
+          onPrint={handlePrintDailyReport}
+          isPrinting={pendingReportPrint}
+        />
+      ) : null}
+
+      {printingReportOrders.length > 0
+        ? createPortal(
+            <ShippingDailyReportPrintSheet orders={printingReportOrders} />,
             document.body
           )
         : null}

@@ -5575,7 +5575,7 @@ export function WarehouseSlipPanel({
           </div>
 
           {showProductExportTabs && productExportView === 'lap-phieu' && !isEditingProductInbound ? (
-            <div className="w-full min-w-0 overflow-x-hidden">
+            <div className="w-full min-w-0">
               {(() => {
                 // Tick ≥1 phiếu → bảng hạch toán gộp tất cả phiếu đã chọn; không tick → theo phiếu đang mở.
                 const useBulkSlipTotals = machineBatchSelectedCount > 0;
@@ -5587,14 +5587,20 @@ export function WarehouseSlipPanel({
                   : 'Chưa có sản phẩm đã quét cho phiếu này.';
                 return (
                   <>
-              <table className="w-full table-fixed border-collapse text-left text-xs">
+              <div
+                role="region"
+                aria-label="Tổng hợp sản phẩm đã quét"
+                tabIndex={0}
+                className="max-h-[min(50dvh,24rem)] overflow-y-auto [-webkit-overflow-scrolling:touch] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-400 md:max-h-none md:overflow-visible"
+              >
+              <table className="w-full table-fixed border-separate border-spacing-0 text-left text-xs">
                 <colgroup>
                   <col style={{ width: '12%' }} />
                   <col style={{ width: '26%' }} />
                   <col style={{ width: '38%' }} />
                   <col style={{ width: '24%' }} />
                 </colgroup>
-                <thead>
+                <thead className="sticky top-0 z-[1] md:static">
                   <tr className="bg-[#e8f0ed] text-[11px] leading-tight font-semibold text-zinc-700">
                     <th className="overflow-hidden px-1 py-2 text-center font-black">STT</th>
                     <th className="overflow-hidden px-1 py-2 text-center font-black">Mã TP</th>
@@ -5641,7 +5647,7 @@ export function WarehouseSlipPanel({
                                       : line
                                   ));
                                 }}
-                                className={`${warehouseFieldClass} mx-auto w-24 text-center font-bold tabular-nums`}
+                                className={`${warehouseFieldClass} mx-auto w-full max-w-24 min-w-0 text-center font-bold tabular-nums`}
                               />
                             );
                           })()}
@@ -5654,6 +5660,7 @@ export function WarehouseSlipPanel({
                   ) : null}
                 </tbody>
               </table>
+              </div>
               {slipType === 'xuat' && bagOptions.length > 0 && (editSlipCode ? canEdit : canCreate) ? (
                 <div className="mt-2 hidden space-y-1.5 px-3 md:block">
                   {extraBagLines.map((bag, index) => {

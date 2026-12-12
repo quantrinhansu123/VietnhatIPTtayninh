@@ -67,6 +67,7 @@ const MachinesPanel = lazy(() => import('./features/danh-sach-may').then(m => ({
 const MaterialsInventoryPanel = lazy(() => import('./features/kho-nvl').then(m => ({ default: m.MaterialsInventoryPanel })));
 const InventoryCatalogPanel = lazy(() => import('./features/kho-hang').then(m => ({ default: m.InventoryCatalogPanel })));
 const CustomersPanel = lazy(() => import('./features/khach-hang').then(m => ({ default: m.CustomersPanel })));
+const OrderSummaryPanel = lazy(() => import('./features/tong-hop-don-hang').then(m => ({ default: m.OrderSummaryPanel })));
 const ShippingOrdersPanel = lazy(() => import('./features/lenh-xuat-hang').then(m => ({ default: m.ShippingOrdersPanel })));
 const SalesInvoicesPanel = lazy(() => import('./features/phieu-ban-hang').then(m => ({ default: m.SalesInvoicesPanel })));
 const ProductionPlanHistoryPanel = lazy(() => import('./features/ke-hoach-san-xuat').then(m => ({ default: m.ProductionPlanHistoryPanel })));
@@ -1741,6 +1742,8 @@ export default function App() {
               >
                 <CustomersPanel onBack={() => goBack('business')} />
               </motion.div>
+            ) : activeTab === 'business-order-summary' ? (
+              <OrderSummaryPanel title="Báo cáo đơn hàng" onBack={() => goBack('business')} />
             ) : activeTab === 'shipping-orders' ? (
               <motion.div
                 key="shipping-orders"

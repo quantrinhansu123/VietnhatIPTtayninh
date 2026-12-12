@@ -6,6 +6,7 @@ import { STAFF_MENU_VIEW_TREE } from '../features/nhan-su/menuViews';
  * Tránh lọt quyền vì tab form không có trong STAFF_MENU_VIEW_TREE.
  */
 export const TAB_ACCESS_ALIASES: Record<string, string> = {
+  'business-order-summary': 'business',
   'damaged-goods-report': 'damaged-goods-report-list',
   'mixing-report': 'mixing-report-list',
   'machine-nvl-report': 'machine-nvl-report-list',

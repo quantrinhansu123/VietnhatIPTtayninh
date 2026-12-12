@@ -110,6 +110,7 @@ export const BACK_TAB_MAP: Record<string, string> = {
   'orders': 'business',
   'orders-detail': 'orders',
   'customers': 'business',
+  'business-order-summary': 'business',
   'shipping-orders': 'business',
   'sales-invoices': 'business',
   'production-orders': 'factory-quan-doc',

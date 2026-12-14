@@ -8746,8 +8746,20 @@ function parseOrderBody(
       record.created_at = `${dateMatch[1]}T12:00:00.000Z`;
     }
   }
+  if (Object.prototype.hasOwnProperty.call(source, 'deliveryDate')) {
+    const deliveryMatch = typeof source.deliveryDate === 'string'
+      ? source.deliveryDate.trim().match(/^(\d{4}-\d{2}-\d{2})/)
+      : null;
+    record.ngay_giao_hang = deliveryMatch ? deliveryMatch[1] : null;
+  }
 
   return { record };
+}
+
+const ORDER_DELIVERY_COLUMN_WARNING =
+  'Đã lưu đơn nhưng chưa lưu được Ngày giao hàng: bảng don_hang chưa có cột ngay_giao_hang. Hãy chạy file supabase-don-hang-ngay-giao-hang.sql trong Supabase SQL Editor.';
+function isMissingDeliveryColumnError(error: { code?: string; message?: string }) {
+  return isMissingColumnError(error) && /ngay_giao_hang/i.test(String(error.message || ''));
 }
 
 function orderWriteErrorMessage(error: { code?: string; message?: string }) {
@@ -11821,18 +11833,25 @@ export function createApp() {
         return res.status(400).json({ error: parsed.error });
       }
 
-      const { data, error } = await supabase
+      let insertResult = await supabase
         .from(SUPABASE_ORDERS_TABLE)
         .insert(parsed.record)
         .select('*')
         .single();
+      let deliveryWarning = '';
+      if (insertResult.error && 'ngay_giao_hang' in parsed.record && isMissingDeliveryColumnError(insertResult.error)) {
+        const { ngay_giao_hang: _omitDelivery, ...recordWithoutDelivery } = parsed.record;
+        insertResult = await supabase.from(SUPABASE_ORDERS_TABLE).insert(recordWithoutDelivery).select('*').single();
+        deliveryWarning = ORDER_DELIVERY_COLUMN_WARNING;
+      }
+      const { data, error } = insertResult;
 
       if (error) {
         console.error('Supabase don_hang insert error:', error);
         return res.status(500).json({ error: orderWriteErrorMessage(error) });
       }
 
-      return res.status(201).json({ success: true, order: data });
+      return res.status(201).json({ success: true, order: data, warning: deliveryWarning || undefined });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi thêm đơn hàng mới.' });
     }
@@ -11863,12 +11882,19 @@ export function createApp() {
         return res.status(400).json({ error: parsed.error });
       }
 
-      const { data, error } = await supabase
+      let updateResult = await supabase
         .from(SUPABASE_ORDERS_TABLE)
         .update(parsed.record)
         .eq('id', id)
         .select('*')
         .single();
+      let deliveryWarning = '';
+      if (updateResult.error && 'ngay_giao_hang' in parsed.record && isMissingDeliveryColumnError(updateResult.error)) {
+        const { ngay_giao_hang: _omitDelivery, ...recordWithoutDelivery } = parsed.record;
+        updateResult = await supabase.from(SUPABASE_ORDERS_TABLE).update(recordWithoutDelivery).eq('id', id).select('*').single();
+        deliveryWarning = ORDER_DELIVERY_COLUMN_WARNING;
+      }
+      const { data, error } = updateResult;
 
       if (error) {
         console.error('Supabase don_hang update error:', error);
@@ -11879,7 +11905,7 @@ export function createApp() {
         return res.status(404).json({ error: 'Không tìm thấy đơn hàng cần cập nhật.' });
       }
 
-      return res.json({ success: true, order: data });
+      return res.json({ success: true, order: data, warning: deliveryWarning || undefined });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi cập nhật đơn hàng.' });
     }

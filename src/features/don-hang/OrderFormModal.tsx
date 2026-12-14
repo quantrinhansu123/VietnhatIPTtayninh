@@ -213,7 +213,8 @@ export function OrderFormModal({
       products,
       note: orderForm.note,
       status: orderForm.status,
-      createdAt: orderForm.createdAt
+      createdAt: orderForm.createdAt,
+      deliveryDate: orderForm.deliveryDate
     };
 
     setIsSavingOrder(true);
@@ -298,6 +299,14 @@ export function OrderFormModal({
                 value={orderForm.createdAt}
                 onChange={createdAt => setOrderForm(prev => ({ ...prev, createdAt }))}
                 required
+                className={orderFieldClass}
+              />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Ngày giao hàng</span>
+              <DateInput
+                value={orderForm.deliveryDate}
+                onChange={deliveryDate => setOrderForm(prev => ({ ...prev, deliveryDate }))}
                 className={orderFieldClass}
               />
             </label>

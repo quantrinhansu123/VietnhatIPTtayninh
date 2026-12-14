@@ -138,6 +138,7 @@ export function normalizeOrders(data: unknown): OrderRow[] {
           return '';
         })(),
         createdAt: formatCell(record.created_at),
+        deliveryDate: (pickText(record, ['ngay_giao_hang', 'delivery_date'], '').match(/^(\d{4}-\d{2}-\d{2})/) || [])[1] || '',
         daIn: record.da_in === true
       };
     })
@@ -186,6 +187,7 @@ export type OrderFormState = {
   note: string;
   status: string;
   createdAt: string;
+  deliveryDate: string;
 };
 
 export const emptyOrderForm = (): OrderFormState => ({
@@ -196,7 +198,8 @@ export const emptyOrderForm = (): OrderFormState => ({
   productLines: [newOrderProductFormLine()],
   note: '',
   status: ORDER_STATUS_DEFAULT,
-  createdAt: new Date().toISOString().slice(0, 10)
+  createdAt: new Date().toISOString().slice(0, 10),
+  deliveryDate: ''
 });
 
 function orderCreatedAtToInput(value: string): string {
@@ -268,7 +271,8 @@ export function orderToForm(order: OrderRow): OrderFormState {
       : order.status && order.status !== '-'
         ? order.status
         : ORDER_STATUS_DEFAULT,
-    createdAt: orderCreatedAtToInput(order.createdAt || order.orderDate)
+    createdAt: orderCreatedAtToInput(order.createdAt || order.orderDate),
+    deliveryDate: String(order.deliveryDate || '')
   };
 }
 
@@ -407,6 +411,7 @@ export function OrderDetailPage() {
             {[
               ['Mã đơn', order.orderCode],
               ['Ngày tạo', formatOrderCreatedAt(order.createdAt)],
+              ['Ngày giao hàng', formatOrderCreatedAt(order.deliveryDate || '')],
               ['Loại đơn', order.orderType],
               ['Trạng thái', order.status],
               ['Nhân viên', order.staffName],
@@ -824,7 +829,8 @@ export function OrdersPanel({
       products,
       note: orderForm.note,
       status: orderForm.status,
-      createdAt: orderForm.createdAt
+      createdAt: orderForm.createdAt,
+      deliveryDate: orderForm.deliveryDate
     };
 
     setIsSavingOrder(true);
@@ -848,7 +854,7 @@ export function OrdersPanel({
       });
 
       closeForm();
-      setActionMessage(isEdit ? 'Đã cập nhật đơn hàng.' : 'Đã thêm đơn hàng mới.');
+      setActionMessage(typeof data.warning === 'string' && data.warning ? data.warning : isEdit ? 'Đã cập nhật đơn hàng.' : 'Đã thêm đơn hàng mới.');
       if (!upsertOrderLocal((data as { order?: unknown }).order)) await loadOrders();
     } catch (error: any) {
       setFormError(error.message || 'Không thể lưu đơn hàng.');
@@ -1020,6 +1026,15 @@ export function OrdersPanel({
                   type="date"
                   value={orderForm.createdAt}
                   onChange={e => setOrderForm(prev => ({ ...prev, createdAt: e.target.value }))}
+                  className={orderFieldClass}
+                />
+              </label>
+              <label className="space-y-1.5">
+                <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Ngày giao hàng</span>
+                <input
+                  type="date"
+                  value={orderForm.deliveryDate}
+                  onChange={e => setOrderForm(prev => ({ ...prev, deliveryDate: e.target.value }))}
                   className={orderFieldClass}
                 />
               </label>
@@ -1282,6 +1297,7 @@ export function OrdersPanel({
               {[
                 ['Mã đơn', viewingOrder.orderCode],
                 ['Ngày tạo', formatOrderCreatedAt(viewingOrder.createdAt)],
+                ['Ngày giao hàng', formatOrderCreatedAt(viewingOrder.deliveryDate || '')],
                 ['Loại đơn', viewingOrder.orderType],
                 ['Trạng thái', viewingOrder.status],
                 ['Nhân viên', viewingOrder.staffName],
@@ -1406,11 +1422,12 @@ export function OrdersPanel({
         </TableToolbar>
 
         <TableShell
-          minWidthClassName="min-w-[1200px]"
+          minWidthClassName="min-w-[1300px]"
         >
           <TableHead>
             <TableHeadCell>Mã đơn</TableHeadCell>
             <TableHeadCell className="whitespace-nowrap">Ngày tạo</TableHeadCell>
+            <TableHeadCell className="whitespace-nowrap">Ngày giao hàng</TableHeadCell>
             <TableHeadCell className="w-24 min-w-24 whitespace-nowrap">Loại đơn</TableHeadCell>
             <TableHeadCell>Trạng thái</TableHeadCell>
             <TableHeadCell>Nhân viên</TableHeadCell>
@@ -1442,6 +1459,9 @@ export function OrdersPanel({
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-xs font-semibold text-zinc-600">
                     {formatOrderCreatedAt(order.createdAt)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2.5 align-top font-mono text-xs font-semibold text-zinc-600">
+                    {formatOrderCreatedAt(order.deliveryDate || '')}
                   </td>
                   <td className="w-24 min-w-24 whitespace-nowrap px-3 py-2.5 align-top">
                     <StatusBadge label={order.orderType} color="rose" />

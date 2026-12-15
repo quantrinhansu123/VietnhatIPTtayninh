@@ -46,8 +46,7 @@ export function DailyProductionSummary({
   isLoading: boolean;
   defaultOrderType?: string;
 }) {
-  const [dateFrom, setDateFrom] = useState(todayIso);
-  const [dateTo, setDateTo] = useState(todayIso);
+  const [deliveryDate, setDeliveryDate] = useState(todayIso);
   const [orderType, setOrderType] = useState(defaultOrderType);
 
   const { products, sales, days } = useMemo(() => {
@@ -59,9 +58,7 @@ export function DailyProductionSummary({
       if (order.status === 'Hủy') continue;
       if (orderType !== TYPE_ALL && order.orderType !== orderType) continue;
       const date = order.deliveryDate;
-      if (!date) continue;
-      if (dateFrom && date < dateFrom) continue;
-      if (dateTo && date > dateTo) continue;
+      if (!date || date !== deliveryDate) continue;
 
       const sale = order.staffName && order.staffName !== '-' ? order.staffName : NO_SALE;
       saleSet.add(sale);
@@ -128,7 +125,7 @@ export function DailyProductionSummary({
     );
     const dayList = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
     return { products, sales, days: dayList };
-  }, [orders, dateFrom, dateTo, orderType]);
+  }, [orders, deliveryDate, orderType]);
 
   const cell = (value: number | undefined) => (value ? formatNumber(value) : '');
   const th =
@@ -142,8 +139,7 @@ export function DailyProductionSummary({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2 print:hidden">
-        <TableDateFilter label="Giao từ ngày" value={dateFrom} onChange={setDateFrom} />
-        <TableDateFilter label="Giao đến ngày" value={dateTo} onChange={setDateTo} />
+        <TableDateFilter label="Ngày giao hàng" value={deliveryDate} onChange={value => setDeliveryDate(value || todayIso())} />
         <FilterCombobox
           label="Loại đơn"
           options={TYPE_OPTIONS}
@@ -169,7 +165,7 @@ export function DailyProductionSummary({
         <div className="py-10 text-center text-sm font-semibold text-zinc-500">Đang tải...</div>
       ) : days.length === 0 ? (
         <div className="py-10 text-center text-sm font-semibold text-zinc-500">
-          Không có đơn đặt hàng trong khoảng ngày đã chọn.
+          Không có đơn đặt hàng giao vào ngày đã chọn.
         </div>
       ) : (
         <div className="overflow-auto rounded-lg border border-zinc-300 bg-white">
@@ -256,7 +252,7 @@ export function DailyProductionSummary({
               <tfoot>
                 <tr className="bg-orange-200">
                   <td className={`${td} font-black`} colSpan={3}>
-                    TỔNG {formatDay(dateFrom)} → {formatDay(dateTo)}
+                    TỔNG {formatDay(deliveryDate)}
                   </td>
                   {sales.map(sale => {
                     const total = days.reduce((sum, day) => sum + (day.saleTotals.get(sale) || 0), 0);

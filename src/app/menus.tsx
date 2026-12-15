@@ -496,7 +496,7 @@ export const BUSINESS_MENU_ITEMS: MenuCardConfig[] = [
   },
   {
     title: 'Báo cáo đơn hàng',
-    desc: 'Tổng hợp số lượng theo ngày đặt, sale và mã sản phẩm.',
+    desc: 'Tổng hợp số lượng theo ngày giao hàng, sale và mã sản phẩm.',
     icon: BarChart3,
     icon3d: chartIncreasing3d,
     tab: 'business-order-summary'

@@ -39,7 +39,7 @@ export function OrderSummaryPanel({ onBack, title = 'Tổng hợp đơn hàng' }
         <div className="min-w-0 flex-1">
           <h1 className="text-xl font-black text-slate-900">{title}</h1>
           <p className="text-sm text-slate-500">
-            Tổng hợp số lượng từ đơn hàng theo ngày đặt, sale và mã sản phẩm.
+            Tổng hợp số lượng từ đơn hàng theo ngày giao hàng, sale và mã sản phẩm.
           </p>
         </div>
         <button

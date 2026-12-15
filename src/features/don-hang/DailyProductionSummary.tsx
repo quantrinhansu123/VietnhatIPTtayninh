@@ -58,7 +58,7 @@ export function DailyProductionSummary({
     for (const order of orders) {
       if (order.status === 'Hủy') continue;
       if (orderType !== TYPE_ALL && order.orderType !== orderType) continue;
-      const date = order.orderDate || order.createdAt.slice(0, 10);
+      const date = order.deliveryDate;
       if (!date) continue;
       if (dateFrom && date < dateFrom) continue;
       if (dateTo && date > dateTo) continue;
@@ -142,8 +142,8 @@ export function DailyProductionSummary({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2 print:hidden">
-        <TableDateFilter label="Từ ngày" value={dateFrom} onChange={setDateFrom} />
-        <TableDateFilter label="Đến ngày" value={dateTo} onChange={setDateTo} />
+        <TableDateFilter label="Giao từ ngày" value={dateFrom} onChange={setDateFrom} />
+        <TableDateFilter label="Giao đến ngày" value={dateTo} onChange={setDateTo} />
         <FilterCombobox
           label="Loại đơn"
           options={TYPE_OPTIONS}

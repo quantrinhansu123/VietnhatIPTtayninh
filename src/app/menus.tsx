@@ -746,7 +746,9 @@ export const FACTORY_KHO_MENU_ITEMS: MenuCardConfig[] = [
     desc: 'Xem tổng hợp tồn kho theo kho, loại và khoảng ngày.',
     icon: BarChart3,
     icon3d: chartIncreasing3d,
-    tab: 'ton-kho'
+    tab: 'ton-kho',
+    // Tạm ẩn trên /nha-may/kho
+    hidden: true
   },
   {
     title: 'Chuẩn bị xuất hàng',

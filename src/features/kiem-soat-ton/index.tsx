@@ -5,7 +5,6 @@ import { PRINT_COMPANY_NAME, vietNhatLogoUrl } from '../../components/layout/con
 import { useTabAccess } from '../../app/useTabAccess';
 import { readApiErrorMessage, showAppToast } from '../../lib/appToast';
 import {
-  FilterCombobox,
   TableSearchInput,
   TableShell,
   TableHead,
@@ -151,11 +150,11 @@ function formatNgayLabel(day: string) {
   return `${d}/${m}/${y}`;
 }
 
-export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
+export function KiemSoatTonPanel(_props: { onBack: () => void }) {
   const { canEdit } = useTabAccess('kiem-soat-ton');
   const [loaiKho, setLoaiKho] = useState<LoaiKho>('nvl');
-  const [warehouses, setWarehouses] = useState<string[]>([]);
-  const [tenKho, setTenKho] = useState('');
+  // Đã bỏ bộ lọc Kho: luôn xem tất cả kho.
+  const tenKho = '';
   const [data, setData] = useState<ControlData>({ items: [], summary: EMPTY_SUMMARY, treo: [] });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -173,19 +172,6 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
   const [detailError, setDetailError] = useState('');
   const [expandedDay, setExpandedDay] = useState('');
   const [expandedSlip, setExpandedSlip] = useState('');
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const response = await fetch('/api/quan-ly-kho');
-        const json = await response.json().catch(() => ({}));
-        const records: Array<{ ten_kho?: string }> = response.ok && Array.isArray(json?.records) ? json.records : [];
-        setWarehouses(Array.from(new Set(records.map(r => String(r.ten_kho ?? '').trim()).filter(Boolean))));
-      } catch {
-        setWarehouses([]);
-      }
-    })();
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -345,13 +331,6 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
     <div className="space-y-3">
       <section className="rounded-2xl border border-zinc-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="h-9 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-bold text-zinc-700 hover:bg-zinc-50"
-          >
-            ← Quay lại
-          </button>
           <div className="flex rounded-lg border border-zinc-200 p-0.5">
             {([['nvl', 'Nguyên vật liệu'], ['san_pham', 'Thành phẩm']] as const).map(([key, label]) => (
               <button
@@ -368,15 +347,6 @@ export function KiemSoatTonPanel({ onBack }: { onBack: () => void }) {
                 {label}
               </button>
             ))}
-          </div>
-          <div className="min-w-[200px]">
-            <FilterCombobox
-              label="Kho"
-              options={warehouses}
-              value={tenKho || 'all'}
-              onChange={value => setTenKho(value === 'all' ? '' : value)}
-              searchPlaceholder="Tìm kho..."
-            />
           </div>
           <button
             type="button"

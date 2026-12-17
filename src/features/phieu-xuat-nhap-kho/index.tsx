@@ -286,6 +286,11 @@ type SavedProductScanRow = {
   created_at?: string | null;
 };
 
+/** Hàng không quét QR, nhập số lượng tay trên phiếu xuất: túi niêm phong, bao bì tấm... (theo tên mặt hàng). */
+function isManualQtyProductName(name: string): boolean {
+  return /t[úu]i/i.test(name) || /(^|\s)t[ấa]m(\s|$)/i.test(name);
+}
+
 type SavedProductSummaryRow = {
   ma_sp: string;
   ten_sp: string;
@@ -3023,7 +3028,7 @@ export function WarehouseSlipPanel({
     Boolean(detail.savedAt) || savedProductBatchCodes.has(normalizeMaterialCodeKey(detail.fullCode));
   const savedQtyByOrderCode = countScansByOrderCode(scannedProductDetails.filter(isDetailSaved));
   const pendingQtyByOrderCode = countScansByOrderCode(scannedProductDetails.filter(detail => !isDetailSaved(detail)));
-  const bagOptions = shippingOrderItems.filter(item => /t[úu]i/i.test(item.name));
+  const bagOptions = shippingOrderItems.filter(item => isManualQtyProductName(item.name));
   const extraBagQtyByCode = new Map<string, number>();
   for (const bag of extraBagLines) {
     const key = normalizeMaterialCodeKey(bag.code);
@@ -5518,7 +5523,7 @@ export function WarehouseSlipPanel({
                 className="ml-auto hidden h-8 items-center gap-1 rounded-lg border border-[#ef1b2d] bg-white px-2.5 text-[11px] font-extrabold text-[#ef1b2d] hover:bg-red-50 md:flex"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Thêm túi
+                Thêm túi / tấm
               </button>
             ) : null}
             {(editSlipCode ? canEdit : canCreate) && !(showProductExportTabs && productExportView === 'lap-phieu') ? (
@@ -5626,7 +5631,7 @@ export function WarehouseSlipPanel({
                         <td className="px-1 py-2 text-center font-bold tabular-nums">
                           {(() => {
                             const bagKey = normalizeMaterialCodeKey(warehouseCodePrefix(row.ma_sp));
-                            const isBagRow = /t[úu]i/i.test(String(row.ten_sp || item?.name || ''));
+                            const isBagRow = isManualQtyProductName(String(row.ten_sp || item?.name || ''));
                             if (!isBagRow || useBulkSlipTotals || slipType !== 'xuat' || !(editSlipCode ? canEdit : canCreate)) {
                               return formatNumber(Number(row.so_luong) || 0);
                             }
@@ -5636,7 +5641,7 @@ export function WarehouseSlipPanel({
                                 type="number"
                                 min={0}
                                 value={editedValue}
-                                title="Túi nhập tay: sửa số lượng rồi bấm Lưu phiếu"
+                                title="Hàng nhập tay (túi/tấm): sửa số lượng rồi bấm Lưu phiếu"
                                 aria-label={`Số lượng ${row.ma_sp}`}
                                 onChange={event => {
                                   const next = event.target.value;
@@ -5673,14 +5678,14 @@ export function WarehouseSlipPanel({
                           value={bag.code}
                           onChange={code => setExtraBagLines(current => current.map((row, i) => (i === index ? { ...row, code } : row)))}
                           options={options}
-                          placeholder="Chọn mã túi"
+                          placeholder="Chọn mã túi / tấm"
                           preferValueMatch
                           inputClassName={warehouseFieldClass}
                           desktopAutoFlip
                           getLabel={item => `${(item as (typeof options)[number]).code} · ${(item as (typeof options)[number]).name}`}
                           getValue={item => (item as (typeof options)[number]).code}
                         />
-                        <input value={name} readOnly placeholder="Tên túi" title={name} className={`${warehouseFieldClass} bg-zinc-50`} />
+                        <input value={name} readOnly placeholder="Tên hàng" title={name} className={`${warehouseFieldClass} bg-zinc-50`} />
                         <input
                           type="number"
                           min={0}
@@ -5693,7 +5698,7 @@ export function WarehouseSlipPanel({
                           type="button"
                           onClick={() => setExtraBagLines(current => current.filter((_, i) => i !== index))}
                           className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-red-600 hover:bg-red-50"
-                          title="Xóa dòng túi"
+                          title="Xóa dòng"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

@@ -15,6 +15,7 @@ import {
 } from '../../utils/printReady';
 import { pickText } from '../_shared/recordHelpers';
 import { parseOrderProductsFromRecord } from '../_shared/orderRecordHelpers';
+import { PRODUCT_GROUP_OPTIONS, productGroupOf } from '../_shared/productGroup';
 import {
   findOrderProductByCode,
   normalizeOrderProducts,
@@ -477,6 +478,7 @@ export function ShippingOrdersPanel({
   );
   const [dateTo, setDateTo] = useState(() => relativeDateIso(SHIPPING_LIST_DEFAULT_LOOKAHEAD_DAYS));
   const [selectedStatus, setSelectedStatus] = useState('all');
+  const [selectedGroup, setSelectedGroup] = useState('all');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [copyingId, setCopyingId] = useState('');
@@ -631,12 +633,14 @@ export function ShippingOrdersPanel({
 
   const hasActiveFilters =
     selectedStatus !== 'all' ||
+    selectedGroup !== 'all' ||
     Boolean(searchText) ||
     dateFrom !== defaultDateFrom ||
     dateTo !== defaultDateTo;
 
   const resetFilters = () => {
     setSelectedStatus('all');
+    setSelectedGroup('all');
     setSearchText('');
     setDateFrom(relativeDateIso(-SHIPPING_LIST_DEFAULT_LOOKBACK_DAYS));
     setDateTo(relativeDateIso(SHIPPING_LIST_DEFAULT_LOOKAHEAD_DAYS));
@@ -650,16 +654,18 @@ export function ShippingOrdersPanel({
       const shipDate = String(order.ngay_xuat || '').slice(0, 10);
       const matchesDate = (!from || (shipDate && shipDate >= from)) && (!to || (shipDate && shipDate <= to));
       const matchesStatus = selectedStatus === 'all' || order.trang_thai === selectedStatus;
+      const matchesGroup =
+        selectedGroup === 'all' || order.chi_tiet.some(line => productGroupOf(line.ma_sp) === selectedGroup);
       const matchesSearch =
         !q ||
         `${order.ma_lenh} ${order.ten_khach_hang} ${order.ma_khach_hang} ${order.bsx} ${order.dia_chi_giao} ${order.trang_thai}`
           .toLowerCase()
           .includes(q);
-      return matchesDate && matchesStatus && matchesSearch;
+      return matchesDate && matchesStatus && matchesGroup && matchesSearch;
     })
       // Mã lệnh từ cao xuống thấp; numeric để LXH1000 > LXH999 và LXH938B > LXH938A.
       .sort((a, b) => String(b.ma_lenh || '').localeCompare(String(a.ma_lenh || ''), 'vi', { numeric: true }));
-  }, [orders, searchText, selectedStatus, dateFrom, dateTo]);
+  }, [orders, searchText, selectedStatus, selectedGroup, dateFrom, dateTo]);
 
   const visibleIds = useMemo(
     () => filteredOrders.map(order => order.id).filter(Boolean),
@@ -1308,6 +1314,16 @@ export function ShippingOrdersPanel({
           options={[...STATUS_OPTIONS]}
           value={selectedStatus}
           onChange={setSelectedStatus}
+          compact
+          searchable={false}
+        />
+
+        <FilterCombobox
+          label="Nhóm hàng"
+          options={[...PRODUCT_GROUP_OPTIONS]}
+          value={selectedGroup}
+          onChange={setSelectedGroup}
+          allLabel="Nhóm hàng"
           compact
           searchable={false}
         />

@@ -41,6 +41,7 @@ import {
 import type { AuthUser } from '../../app/authUser';
 import OrderPrintSheet from '../../components/OrderPrintSheet';
 import { OrderFormModal } from './OrderFormModal';
+import { PRODUCT_GROUP_OPTIONS, productGroupOf } from '../_shared/productGroup';
 import {
   FilterCombobox,
   TableToolbar,
@@ -471,6 +472,7 @@ export function OrdersPanel({
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [searchText, setSearchText] = useState('');
   const [selectedType, setSelectedType] = useState('all');
+  const [selectedGroup, setSelectedGroup] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [isLoadingOrders, setIsLoadingOrders] = useState(true);
@@ -923,10 +925,12 @@ export function OrdersPanel({
 
     for (const order of orders) {
       const matchesType = selectedType === 'all' || order.orderType === selectedType;
+      const matchesGroup =
+        selectedGroup === 'all' || order.products.some(line => productGroupOf(line.productCode) === selectedGroup);
       const orderDate = order.orderDate || order.createdAt.slice(0, 10);
       const matchesDateFrom = !dateFrom || Boolean(orderDate && orderDate >= dateFrom);
       const matchesDateTo = !dateTo || Boolean(orderDate && orderDate <= dateTo);
-      if (!matchesType || !matchesDateFrom || !matchesDateTo) continue;
+      if (!matchesType || !matchesGroup || !matchesDateFrom || !matchesDateTo) continue;
       if (!queryActive) {
         scored.push({ order, score: 0 });
         continue;
@@ -965,12 +969,13 @@ export function OrdersPanel({
       .map((item, index) => ({ ...item, index }))
       .sort((a, b) => b.score - a.score || a.index - b.index)
       .map(item => item.order);
-  }, [dateFrom, dateTo, orders, searchTokens, productCatalog, selectedType]);
+  }, [dateFrom, dateTo, orders, searchTokens, productCatalog, selectedType, selectedGroup]);
 
-  const hasActiveFilters = selectedType !== 'all' || Boolean(searchText) || Boolean(dateFrom) || Boolean(dateTo);
+  const hasActiveFilters = selectedType !== 'all' || selectedGroup !== 'all' || Boolean(searchText) || Boolean(dateFrom) || Boolean(dateTo);
 
   const resetFilters = () => {
     setSelectedType('all');
+    setSelectedGroup('all');
     setSearchText('');
     setDateFrom('');
     setDateTo('');
@@ -1418,6 +1423,21 @@ export function OrdersPanel({
             buttonClassName="w-full justify-between sm:w-auto"
             matchButtonWidth
           />
+          </div>
+
+          <div className="w-full min-w-0 sm:w-auto">
+            <FilterCombobox
+              label="Nhóm hàng"
+              options={[...PRODUCT_GROUP_OPTIONS]}
+              value={selectedGroup}
+              onChange={setSelectedGroup}
+              allLabel="Nhóm hàng"
+              compact
+              searchable={false}
+              className="w-full sm:w-auto"
+              buttonClassName="w-full justify-between sm:w-auto"
+              matchButtonWidth
+            />
           </div>
         </TableToolbar>
 

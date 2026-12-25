@@ -41,7 +41,6 @@ import {
   FACTORY_QUAN_DOC_MENU_ITEMS, FACTORY_QC_MENU_ITEMS, FACTORY_CONG_NHAN_MENU_ITEMS, FACTORY_KHO_MENU_ITEMS,
   getActivePageMeta
 } from './app/menus';
-import { OrderSummaryPanel } from './features/tong-hop-don-hang';
 import { SloganBanner } from './components/SloganBanner';
 
 // Code-splitting: moi man hinh la 1 chunk rieng, chi tai khi mo.
@@ -68,6 +67,7 @@ const MachinesPanel = lazy(() => import('./features/danh-sach-may').then(m => ({
 const MaterialsInventoryPanel = lazy(() => import('./features/kho-nvl').then(m => ({ default: m.MaterialsInventoryPanel })));
 const InventoryCatalogPanel = lazy(() => import('./features/kho-hang').then(m => ({ default: m.InventoryCatalogPanel })));
 const CustomersPanel = lazy(() => import('./features/khach-hang').then(m => ({ default: m.CustomersPanel })));
+const OrderSummaryPanel = lazy(() => import('./features/tong-hop-don-hang').then(m => ({ default: m.OrderSummaryPanel })));
 const ShippingOrdersPanel = lazy(() => import('./features/lenh-xuat-hang').then(m => ({ default: m.ShippingOrdersPanel })));
 const SalesInvoicesPanel = lazy(() => import('./features/phieu-ban-hang').then(m => ({ default: m.SalesInvoicesPanel })));
 const ProductionPlanHistoryPanel = lazy(() => import('./features/ke-hoach-san-xuat').then(m => ({ default: m.ProductionPlanHistoryPanel })));

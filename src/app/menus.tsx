@@ -496,7 +496,7 @@ export const BUSINESS_MENU_ITEMS: MenuCardConfig[] = [
   },
   {
     title: 'Báo cáo đơn hàng',
-    desc: 'Tổng hợp số lượng theo ngày đặt, sale và mã sản phẩm.',
+    desc: 'Tổng hợp số lượng theo ngày giao hàng, sale và mã sản phẩm.',
     icon: BarChart3,
     icon3d: chartIncreasing3d,
     tab: 'business-order-summary'
@@ -753,7 +753,9 @@ export const FACTORY_KHO_MENU_ITEMS: MenuCardConfig[] = [
     desc: 'Xem tổng hợp tồn kho theo kho, loại và khoảng ngày.',
     icon: BarChart3,
     icon3d: chartIncreasing3d,
-    tab: 'ton-kho'
+    tab: 'ton-kho',
+    // Tạm ẩn trên /nha-may/kho
+    hidden: true
   },
   {
     title: 'Chuẩn bị xuất hàng',
@@ -1190,8 +1192,8 @@ export const TAB_TITLE_MAP: Record<string, { group: string; sub: string }> = {
   'orders': { group: 'Kinh doanh', sub: 'Đơn đặt hàng' },
   'orders-detail': { group: 'Kinh doanh', sub: 'Chi tiết đơn hàng' },
   'customers': { group: 'Kinh doanh', sub: 'Khách hàng' },
-  'shipping-orders': { group: 'Kinh doanh', sub: 'Lệnh giao / xuất hàng' },
   'business-order-summary': { group: 'Kinh doanh', sub: 'Báo cáo đơn hàng' },
+  'shipping-orders': { group: 'Kinh doanh', sub: 'Lệnh giao / xuất hàng' },
   'order-summary': { group: 'Quản Đốc', sub: 'Tổng hợp đơn hàng' },
   'sales-invoices': { group: 'Kinh doanh', sub: 'Phiếu bán hàng' },
   'production-orders': { group: 'Quản Đốc', sub: 'Lệnh sản xuất' },

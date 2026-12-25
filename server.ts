@@ -11702,6 +11702,80 @@ export function createApp() {
     }
   });
 
+  const ORDER_LOCK_TABLE = 'don_hang_chot_ngay';
+  const orderDeliveryDateOf = (row: Record<string, unknown> | null | undefined) => {
+    if (!row) return '';
+    const raw = String(row.ngay_giao_hang ?? row.ngay_giao ?? row.delivery_date ?? '');
+    return raw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? '';
+  };
+  /** Trả về bản ghi chốt nếu ngày giao của đơn đã chốt; bảng chưa tạo thì coi như chưa chốt. */
+  const findOrderDayLock = async (row: Record<string, unknown> | null | undefined) => {
+    const date = orderDeliveryDateOf(row);
+    if (!supabase || !date) return null;
+    const { data, error } = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (error) {
+      if (!isMissingTableError(error)) console.error('Supabase don_hang_chot_ngay read error:', error);
+      return null;
+    }
+    return data;
+  };
+
+  app.get('/api/don-hang-chot-ngay', async (_req, res) => {
+    if (!supabase) return res.json({ locks: [] });
+    const { data, error } = await supabase.from(ORDER_LOCK_TABLE).select('*').order('ngay_giao', { ascending: false });
+    if (error) {
+      if (isMissingTableError(error)) return res.json({ locks: [] });
+      return res.status(500).json({ error: `Không thể tải danh sách ngày đã chốt. ${error.message}` });
+    }
+    return res.json({ locks: data || [] });
+  });
+
+  app.post('/api/don-hang-chot-ngay', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const date = String(req.body?.date ?? '').trim();
+    const user = String(req.body?.user ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Ngày chốt không hợp lệ.' });
+    if (!user) return res.status(400).json({ error: 'Thiếu tài khoản chốt.' });
+    const existing = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (existing.data) return res.status(409).json({ error: 'Ngày này đã được chốt.', lock: existing.data });
+    const { data, error } = await supabase
+      .from(ORDER_LOCK_TABLE)
+      .insert({ ngay_giao: date, nguoi_chot: user, chot_luc: new Date().toISOString() })
+      .select('*')
+      .single();
+    if (error) {
+      const message = isMissingTableError(error)
+        ? `Bảng ${ORDER_LOCK_TABLE} chưa tồn tại. Hãy chạy supabase-don-hang-chot-ngay.sql trong Supabase SQL Editor.`
+        : `Không thể chốt ngày. ${error.message}`;
+      return res.status(500).json({ error: message });
+    }
+    return res.status(201).json({ success: true, lock: data });
+  });
+
+  app.post('/api/don-hang-chot-ngay/xac-nhan', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const date = String(req.body?.date ?? '').trim();
+    const user = String(req.body?.user ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Ngày không hợp lệ.' });
+    if (!user) return res.status(400).json({ error: 'Thiếu tài khoản xác nhận.' });
+    const { data: lock } = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (!lock) return res.status(409).json({ error: 'Ngày này chưa được chốt.' });
+    if (lock.xac_nhan_luc) return res.status(409).json({ error: 'Ngày này đã được Quản đốc xác nhận.', lock });
+    const { data, error } = await supabase
+      .from(ORDER_LOCK_TABLE)
+      .update({ xac_nhan_boi: user, xac_nhan_luc: new Date().toISOString() })
+      .eq('ngay_giao', date)
+      .select('*')
+      .single();
+    if (error) {
+      const message = isMissingColumnError(error)
+        ? 'Bảng don_hang_chot_ngay thiếu cột xác nhận. Hãy chạy lại supabase-don-hang-chot-ngay.sql.'
+        : `Không thể xác nhận. ${error.message}`;
+      return res.status(500).json({ error: message });
+    }
+    return res.json({ success: true, lock: data });
+  });
+
   app.get('/api/don-hang', async (_req, res) => {
     if (!supabase) {
       return res.json({ orders: [], total: 0, source: 'local' });
@@ -11776,11 +11850,14 @@ export function createApp() {
 
       const { data: existingOrder } = await supabase
         .from(SUPABASE_ORDERS_TABLE)
-        .select('da_in')
+        .select('*')
         .eq('id', id)
         .maybeSingle();
       if (existingOrder?.da_in) {
         return res.status(409).json({ error: 'Đơn hàng đã in, không thể sửa nữa.' });
+      }
+      if (await findOrderDayLock(existingOrder)) {
+        return res.status(409).json({ error: 'Ngày giao hàng của đơn này đã chốt, không thể sửa.' });
       }
 
       const parsed = parseOrderBody(req.body);
@@ -11837,6 +11914,15 @@ export function createApp() {
       const id = String(req.params.id || '').trim();
       if (!id) {
         return res.status(400).json({ error: 'Thiếu ID đơn hàng.' });
+      }
+
+      const { data: orderToDelete } = await supabase
+        .from(SUPABASE_ORDERS_TABLE)
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (await findOrderDayLock(orderToDelete)) {
+        return res.status(409).json({ error: 'Ngày giao hàng của đơn này đã chốt, không thể xóa.' });
       }
 
       const { data, error } = await supabase

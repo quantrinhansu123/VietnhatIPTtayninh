@@ -39,6 +39,7 @@ import {
   normalizeSearchText as normalizeProductSearchText
 } from '../_shared/productSearchMatch';
 import type { AuthUser } from '../../app/authUser';
+import { useOrderDayLocks } from '../_shared/orderDayLocks';
 import OrderPrintSheet from '../../components/OrderPrintSheet';
 import { OrderFormModal } from './OrderFormModal';
 import {
@@ -137,6 +138,8 @@ export function normalizeOrders(data: unknown): OrderRow[] {
           if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
           return '';
         })(),
+        deliveryDate: pickText(record, ['ngay_giao_hang', 'ngay_giao', 'delivery_date'], '')
+          .match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? '',
         createdAt: formatCell(record.created_at),
         daIn: record.da_in === true
       };
@@ -463,6 +466,8 @@ export function OrdersPanel({
   currentUser?: AuthUser | null;
 }) {
   const { canCreate, canEdit, canDelete } = useTabAccess('orders');
+  const { locks: dayLocks } = useOrderDayLocks();
+  const isDayLocked = (order: OrderRow) => Boolean(order.deliveryDate && dayLocks.some(lock => lock.date === order.deliveryDate));
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [searchText, setSearchText] = useState('');
   const [selectedType, setSelectedType] = useState('all');
@@ -631,6 +636,10 @@ export function OrdersPanel({
 
   const openEditForm = (order: OrderRow) => {
     if (!canEdit) return;
+    if (isDayLocked(order)) {
+      setActionMessage('Ngày giao hàng của đơn này đã chốt, không thể sửa.');
+      return;
+    }
     if (order.daIn) {
       setActionMessage('Đơn hàng đã in, không thể sửa nữa.');
       return;
@@ -834,6 +843,10 @@ export function OrdersPanel({
   const handleDeleteOrder = async (order: OrderRow) => {
     if (!order.id) {
       setOrdersError('Không tìm thấy ID để xóa.');
+      return;
+    }
+    if (isDayLocked(order)) {
+      setActionMessage('Ngày giao hàng của đơn này đã chốt, không thể xóa.');
       return;
     }
 
@@ -1290,13 +1303,13 @@ export function OrdersPanel({
                 <Printer className="h-4 w-4" />
                 In phiếu
               </button>
-              {canEdit && !viewingOrder.daIn ? (
+              {canEdit && !viewingOrder.daIn && !isDayLocked(viewingOrder) ? (
                 <button type="button" onClick={() => openEditForm(viewingOrder)} className="flex h-10 items-center gap-1.5 rounded-lg border border-[#ef1b2d]/20 bg-red-50 px-4 text-xs font-extrabold text-[#ef1b2d] transition hover:bg-red-100">
                   <Pencil className="h-4 w-4" />
                   Sửa
                 </button>
               ) : null}
-              {canDelete ? (
+              {canDelete && !isDayLocked(viewingOrder) ? (
                 <button
                   type="button"
                   onClick={() => handleDeleteOrder(viewingOrder)}
@@ -1458,7 +1471,7 @@ export function OrdersPanel({
                       >
                         <Printer className="h-4 w-4" />
                       </button>
-                      {canEdit && !order.daIn ? (
+                      {canEdit && !order.daIn && !isDayLocked(order) ? (
                         <button
                           type="button"
                           onClick={() => openEditForm(order)}
@@ -1468,7 +1481,7 @@ export function OrdersPanel({
                           <Pencil className="h-4 w-4" />
                         </button>
                       ) : null}
-                      {canDelete ? (
+                      {canDelete && !isDayLocked(order) ? (
                         <button
                           type="button"
                           onClick={() => handleDeleteOrder(order)}

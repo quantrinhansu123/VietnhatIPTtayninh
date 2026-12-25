@@ -1764,7 +1764,7 @@ export default function App() {
                 <CustomersPanel onBack={() => goBack('business')} />
               </motion.div>
             ) : activeTab === 'order-summary' ? (
-              <OrderSummaryPanel onBack={() => goBack('factory-quan-doc')} />
+              <OrderSummaryPanel currentUser={authUser} onBack={() => goBack('factory-quan-doc')} />
             ) : activeTab === 'shipping-orders' ? (
               <motion.div
                 key="shipping-orders"

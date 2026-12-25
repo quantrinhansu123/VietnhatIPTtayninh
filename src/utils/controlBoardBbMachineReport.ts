@@ -3999,6 +3999,8 @@ function isDamagedRowKind(row: BbDamagedGoodsLineRow, kind: 'sp_loi' | 'sp_rac')
 
 /** SP / mã rác màng trên báo cáo hàng hỏng ↔ NVL màng xi trên BOM. */
 const LOI_HONG_FILM_SCRAP_ALIAS_CODES = new Set([
+  'RAC',
+  'RMX',
   'RACMANG',
   'MTHANGRAC',
   'RACMANGXI',
@@ -4016,16 +4018,16 @@ function compactLoiHongMaterialCode(code: string) {
     .replace(/[^A-Z0-9]+/g, '');
 }
 
-/** RAC MANG / MT-HANG RAC (và biến thể) — mã SP rác màng trên Báo cáo sản lượng. */
+/** RAC / R-MX / RAC MANG / MT-HANG RAC (và biến thể) — mã rác màng trên Báo cáo sản lượng. */
 export function isLoiHongFilmScrapAliasCode(code: string, name = '') {
   const codeKey = compactLoiHongMaterialCode(code);
-  // compact bỏ dấu/khoảng trắng/gạch: "RAC MANG"→RACMANG, "MT-HANG RAC"→MTHANGRAC
+  // compact bỏ dấu/khoảng trắng/gạch: "R-MX"→RMX, "RAC MANG"→RACMANG, "MT-HANG RAC"→MTHANGRAC
   if (codeKey && LOI_HONG_FILM_SCRAP_ALIAS_CODES.has(codeKey)) return true;
   const text = `${code} ${name}`
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
-  if (text.includes('rac mang') || text.includes('racmang')) return true;
+  if (text.includes('rac mang') || text.includes('racmang') || text.includes('rac - mang')) return true;
   if (text.includes('mt-hang rac') || text.includes('mt hang rac') || text.includes('mthangrac')) {
     return true;
   }
@@ -4247,7 +4249,9 @@ export function sumAcceptanceFilmScrapRacMangKg(input: {
   let total = 0;
   for (const report of input.acceptanceReports || []) {
     // Chỉ dòng tab SP rác / Hàng lỗi hỏng trên sản lượng (không lấy Thành phẩm trùng mã).
-    if (!isAcceptanceSpRacLoai(report.loai_vat_tu)) continue;
+    if (!isAcceptanceSpRacLoai(report.loai_vat_tu) && !isAcceptanceSpLoiLoai(report.loai_vat_tu)) {
+      continue;
+    }
     if (!isAcceptanceFilmScrapRacMangReport(report)) continue;
     const ngay = parseProductionOrderFilterDate(report.ngay) || report.ngay;
     if (
@@ -4527,13 +4531,16 @@ export function resolveBbLoiHongCardWeightByKind(input: {
       const kg = resolveAcceptanceReportWeightKg(report, materials);
       if (!(kg > 0)) continue;
 
-      if (isAcceptanceSpLoiLoai(report.loai_vat_tu)) {
+      const isLoi = isAcceptanceSpLoiLoai(report.loai_vat_tu);
+      const isRac = isAcceptanceSpRacLoai(report.loai_vat_tu);
+      if (!isLoi && !isRac) continue;
+
+      const isFilm = isAcceptanceFilmScrapRacMangReport(report);
+      if (isLoi && !isFilm) {
         plasticKg += kg;
         continue;
       }
-      if (!isAcceptanceSpRacLoai(report.loai_vat_tu)) continue;
 
-      const isFilm = isAcceptanceFilmScrapRacMangReport(report);
       if (input.isInsulationMachine) {
         if (isFilm) otherKg += kg;
       } else if (!isFilm) {
@@ -4654,8 +4661,11 @@ export function splitAcceptanceLoiHongWeightKg(
 ): AcceptanceLoiHongWeightSplit | null {
   const kg = resolveAcceptanceReportWeightKg(report, materials);
   if (!(kg > 0)) return null;
-  // Rác màng → mangKg (cột Tổng rác màng / VT khác máy cách nhiệt).
-  if (isAcceptanceSpRacLoai(report.loai_vat_tu) && isAcceptanceFilmScrapRacMangReport(report)) {
+  // Rác màng (RAC / R-MX / RAC MANG / MT-HANG RAC — kể cả SP lỗi hoặc SP rác) → mangKg.
+  if (
+    (isAcceptanceSpRacLoai(report.loai_vat_tu) || isAcceptanceSpLoiLoai(report.loai_vat_tu)) &&
+    isAcceptanceFilmScrapRacMangReport(report)
+  ) {
     return { nhuaKg: 0, mangKg: kg, tongKg: kg };
   }
   if (isAcceptanceHangHongSanLuongReport(report)) {

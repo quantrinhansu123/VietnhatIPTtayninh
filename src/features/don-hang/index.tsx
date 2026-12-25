@@ -39,6 +39,7 @@ import {
   normalizeSearchText as normalizeProductSearchText
 } from '../_shared/productSearchMatch';
 import type { AuthUser } from '../../app/authUser';
+import { useOrderDayLocks } from '../_shared/orderDayLocks';
 import OrderPrintSheet from '../../components/OrderPrintSheet';
 import { OrderFormModal } from './OrderFormModal';
 import {
@@ -137,6 +138,8 @@ export function normalizeOrders(data: unknown): OrderRow[] {
           if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
           return '';
         })(),
+        deliveryDate: pickText(record, ['ngay_giao_hang', 'ngay_giao', 'delivery_date'], '')
+          .match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? '',
         createdAt: formatCell(record.created_at),
         daIn: record.da_in === true
       };
@@ -463,6 +466,9 @@ export function OrdersPanel({
   currentUser?: AuthUser | null;
 }) {
   const { canCreate, canEdit, canDelete } = useTabAccess('orders');
+  const { locks: dayLocks } = useOrderDayLocks();
+  const isDayLocked = (order: OrderRow) => Boolean(order.deliveryDate && dayLocks.some(lock => lock.date === order.deliveryDate));
+  const isDayConfirmed = (order: OrderRow) => dayLocks.some(lock => lock.date === order.deliveryDate && Boolean(lock.confirmedAt));
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [searchText, setSearchText] = useState('');
   const [selectedType, setSelectedType] = useState('all');
@@ -481,6 +487,9 @@ export function OrdersPanel({
   const [actionMessage, setActionMessage] = useState('');
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  // 2 KH trùng tên khác mã: dùng khóa mã+tên cho ô chọn; đơn vẫn lưu tên.
+  const [pickedCustomer, setPickedCustomer] = useState<CustomerOption | null>(null);
+  const customerKey = (c: CustomerOption) => `${c.code}||${c.name}`;
   const [productOptions, setProductOptions] = useState<OrderProductOption[]>([]);
   /** Danh mục SP để tìm đơn theo tên khi dòng đơn chỉ lưu mã SP. */
   const [productCatalog, setProductCatalog] = useState<OrderProductOption[]>([]);
@@ -502,6 +511,15 @@ export function OrdersPanel({
   };
   const [lookupError, setLookupError] = useState('');
   const [orderForm, setOrderForm] = useState<OrderFormState>(emptyOrderForm);
+  const customerSelectValue = (() => {
+    const name = orderForm.customer;
+    if (!name) return "";
+    const match =
+      pickedCustomer && pickedCustomer.name === name
+        ? pickedCustomer
+        : customerOptions.find(o => o.name === name);
+    return match ? customerKey(match) : name;
+  })();
 
   const loadOrders = async () => {
     setIsLoadingOrders(true);
@@ -522,6 +540,20 @@ export function OrdersPanel({
     } finally {
       setIsLoadingOrders(false);
     }
+  };
+
+  // Sau thêm/sửa: cập nhật thẳng dòng trong danh sách bằng bản ghi server trả về, không tải lại cả danh sách.
+  const upsertOrderLocal = (raw: unknown): boolean => {
+    const [saved] = normalizeOrders({ orders: [raw] });
+    if (!saved) return false;
+    setOrders(prev => {
+      const index = prev.findIndex(o => o.id === saved.id);
+      if (index < 0) return [saved, ...prev];
+      const next = [...prev];
+      next[index] = saved;
+      return next;
+    });
+    return true;
   };
 
   useEffect(() => {
@@ -631,6 +663,10 @@ export function OrdersPanel({
 
   const openEditForm = (order: OrderRow) => {
     if (!canEdit) return;
+    if (isDayConfirmed(order)) {
+      setActionMessage('Ngày giao hàng của đơn này đã được xác nhận, không thể sửa.');
+      return;
+    }
     if (order.daIn) {
       setActionMessage('Đơn hàng đã in, không thể sửa nữa.');
       return;
@@ -691,7 +727,7 @@ export function OrdersPanel({
     };
 
     void refreshStock(true);
-    const interval = window.setInterval(() => void refreshStock(), 5000);
+    const interval = window.setInterval(() => { if (!document.hidden) void refreshStock(); }, 5000);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
@@ -823,7 +859,7 @@ export function OrdersPanel({
 
       closeForm();
       setActionMessage(isEdit ? 'Đã cập nhật đơn hàng.' : 'Đã thêm đơn hàng mới.');
-      await loadOrders();
+      if (!upsertOrderLocal((data as { order?: unknown }).order)) await loadOrders();
     } catch (error: any) {
       setFormError(error.message || 'Không thể lưu đơn hàng.');
     } finally {
@@ -834,6 +870,10 @@ export function OrdersPanel({
   const handleDeleteOrder = async (order: OrderRow) => {
     if (!order.id) {
       setOrdersError('Không tìm thấy ID để xóa.');
+      return;
+    }
+    if (isDayLocked(order)) {
+      setActionMessage('Ngày giao hàng của đơn này đã chốt, không thể xóa.');
       return;
     }
 
@@ -852,7 +892,7 @@ export function OrdersPanel({
 
       if (viewingOrder?.id === order.id) setViewingOrder(null);
       setActionMessage('Đã xóa đơn hàng.');
-      await loadOrders();
+      setOrders(prev => prev.filter(o => o.id !== order.id));
     } catch (error: any) {
       setOrdersError(error.message || 'Không thể xóa đơn hàng.');
     } finally {
@@ -1045,13 +1085,17 @@ export function OrdersPanel({
               </label>
               <label className="space-y-1.5">
                 <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Khách hàng *</span>
-                <SimpleSelect
-                  value={orderForm.customer}
-                  onChange={customer => setOrderForm(prev => ({ ...prev, customer }))}
+                <SearchableSelect
+                  value={customerSelectValue}
+                  onChange={key => {
+                    const picked = customerOptions.find(o => customerKey(o) === key);
+                    setPickedCustomer(picked ?? null);
+                    setOrderForm(prev => ({ ...prev, customer: picked ? picked.name : key }));
+                  }}
                   options={customerOptions}
                   placeholder="Gõ mã hoặc tên khách hàng"
                   isLoading={isLoadingLookups}
-                  getValue={item => (item as CustomerOption).name}
+                  getValue={item => customerKey(item as CustomerOption)}
                   getLabel={item => {
                     const customer = item as CustomerOption;
                     return customer.code ? `${customer.code} · ${customer.name}` : customer.name;
@@ -1290,13 +1334,13 @@ export function OrdersPanel({
                 <Printer className="h-4 w-4" />
                 In phiếu
               </button>
-              {canEdit && !viewingOrder.daIn ? (
+              {canEdit && !viewingOrder.daIn && !isDayConfirmed(viewingOrder) ? (
                 <button type="button" onClick={() => openEditForm(viewingOrder)} className="flex h-10 items-center gap-1.5 rounded-lg border border-[#ef1b2d]/20 bg-red-50 px-4 text-xs font-extrabold text-[#ef1b2d] transition hover:bg-red-100">
                   <Pencil className="h-4 w-4" />
                   Sửa
                 </button>
               ) : null}
-              {canDelete ? (
+              {canDelete && !isDayLocked(viewingOrder) ? (
                 <button
                   type="button"
                   onClick={() => handleDeleteOrder(viewingOrder)}
@@ -1458,7 +1502,7 @@ export function OrdersPanel({
                       >
                         <Printer className="h-4 w-4" />
                       </button>
-                      {canEdit && !order.daIn ? (
+                      {canEdit && !order.daIn && !isDayConfirmed(order) ? (
                         <button
                           type="button"
                           onClick={() => openEditForm(order)}
@@ -1468,7 +1512,7 @@ export function OrdersPanel({
                           <Pencil className="h-4 w-4" />
                         </button>
                       ) : null}
-                      {canDelete ? (
+                      {canDelete && !isDayLocked(order) ? (
                         <button
                           type="button"
                           onClick={() => handleDeleteOrder(order)}

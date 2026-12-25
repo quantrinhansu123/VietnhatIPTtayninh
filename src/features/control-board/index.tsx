@@ -1567,7 +1567,7 @@ export function ControlBoardPanel({
               <button
                 type="button"
                 onClick={() => {
-                  window.location.href = '/bieu-do-th';
+                  onNavigate('bieu-do-th');
                 }}
                 className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11px] font-black text-zinc-700 transition hover:bg-zinc-100"
               >

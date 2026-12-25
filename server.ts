@@ -157,6 +157,38 @@ let khoNvlLightCache: { at: number; payload: { materials: unknown[]; total: numb
 function invalidateKhoNvlLightCache() {
   khoNvlLightCache = null;
 }
+/** Đọc hết một truy vấn phân trang: trang đầu lấy tổng (count exact) rồi các trang còn lại chạy song song. build() phải trả query đã .select(cols, { count: 'exact' }) và có .order() ổn định. */
+async function fetchAllPagesParallel(build: (withCount: boolean) => any, pageSize = 1000, concurrency = 6): Promise<any[]> {
+  const first = await build(true).range(0, pageSize - 1);
+  if (first.error) throw first.error;
+  const rows: any[] = [...(first.data || [])];
+  if (!first.data || first.data.length < pageSize) return rows;
+  const total = first.count;
+  if (!Number.isFinite(total)) {
+    for (let offset = pageSize; ; offset += pageSize) {
+      const page = await build(false).range(offset, offset + pageSize - 1);
+      if (page.error) throw page.error;
+      rows.push(...(page.data || []));
+      if (!page.data || page.data.length < pageSize) break;
+    }
+    return rows;
+  }
+  const offsets: number[] = [];
+  for (let offset = pageSize; offset < total; offset += pageSize) offsets.push(offset);
+  const pages = await mapInWaves(offsets, concurrency, async offset => {
+    const page = await build(false).range(offset, offset + pageSize - 1);
+    if (page.error) throw page.error;
+    return (page.data || []) as any[];
+  });
+  for (const page of pages) rows.push(...page);
+  return rows;
+}
+/** Chạy fn song song theo đợt (tối đa size việc/đợt) để không bắn quá nhiều request Supabase cùng lúc, giữ nguyên thứ tự kết quả. */
+async function mapInWaves<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(fn))));
+  return out;
+}
 const SUPABASE_STAFF_TABLE = process.env.SUPABASE_STAFF_TABLE || 'nhan_su';
 
 const SUPABASE_VEHICLES_TABLE = process.env.SUPABASE_VEHICLES_TABLE || 'danh_sach_xe';
@@ -2989,6 +3021,29 @@ function parseShippingOrderBody(
       updated_at: new Date().toISOString()
     }
   };
+}
+
+/**
+ * Sửa lệnh xuất hàng từ "Đã xuất" về "Chờ xuất": mở lại phiếu xuất kho đã chốt gần nhất của lệnh
+ * (gắn tag [LXH:mã]) về chưa chốt để bổ sung hàng. Chỉ đổi cột status, không đụng dòng quét.
+ */
+async function reopenShippingOrderExportSlip(maLenh: string): Promise<string[]> {
+  if (!supabaseKho || !maLenh) return [];
+  const escaped = maLenh.replace(/[\\%_]/g, match => '\\' + match);
+  const { data: slips, error } = await supabaseKho
+    .from('phieu_xuat')
+    .select('ma_phieu')
+    .eq('da_xoa', false)
+    .eq('status', 'da_chot')
+    .ilike('ghi_chu', `%[LXH:${escaped}]%`)
+    .order('created_at', { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const codes = (slips || []).map(slip => String(slip.ma_phieu));
+  if (!codes.length) return [];
+  const { error: updateError } = await supabaseKho.from('phieu_xuat').update({ status: 'chua_chot' }).in('ma_phieu', codes);
+  if (updateError) throw updateError;
+  return codes;
 }
 
 function salesInvoiceWriteError(error: { code?: string; message?: string }, table: string) {
@@ -7918,9 +7973,11 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
     if (headerError) throw headerError;
 
     const headerByCode = new Map((headers || []).map((header: any) => [String(header.ma_phieu), header]));
-    const codes = [...headerByCode.keys()];
-    for (let index = 0; index < codes.length; index += 100) {
-      const batch = codes.slice(index, index + 100);
+    const codes = [...headerByCode.keys()] as string[];
+    const codeBatches: string[][] = [];
+    for (let index = 0; index < codes.length; index += 100) codeBatches.push(codes.slice(index, index + 100));
+    const fetchBatchLines = async (batch: string[]) => {
+      const out: any[] = [];
       for (let offset = 0; ; offset += 1000) {
         const { data: lines, error: lineError } = await supabaseKho
           .from(lineTable)
@@ -7929,7 +7986,15 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
           .order('created_at', { ascending: false })
           .range(offset, offset + 999);
         if (lineError) throw lineError;
-        for (const line of lines || []) {
+        out.push(...(lines || []));
+        if (!lines || lines.length < 1000) break;
+      }
+      return out;
+    };
+    const batchLines = await mapInWaves(codeBatches, 6, fetchBatchLines);
+    for (const lines of batchLines) {
+      {
+        for (const line of lines) {
           const header = headerByCode.get(String(line.ma_phieu));
           if (!header) continue;
           const movement = mapKhoLineToMovement(line, header, loaiPhieu);
@@ -7942,7 +8007,6 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
           }
           movements.push(movement);
         }
-        if (!lines || lines.length < 1000) break;
       }
     }
   }
@@ -9162,27 +9226,37 @@ async function enrichProductionOrdersWithDong(
     .filter(Boolean);
   if (ids.length === 0) return orders;
 
-  const { data, error } = await supabase
-    .from(SUPABASE_PRODUCTION_ORDER_LINES_TABLE)
-    .select('*')
-    .in('lenh_sx_id', ids)
-    .order('stt', { ascending: true });
-  if (error) {
-    if (!isMissingTableError(error)) {
-      console.error('Supabase lenh_sx_dong enrich error:', error);
-    }
-    return orders;
-  }
-  if (!Array.isArray(data) || data.length === 0) return orders;
-
   const byLenh = new Map<string, Record<string, unknown>[]>();
-  for (const row of data) {
-    const record = row as Record<string, unknown>;
-    const lenhId = String(record.lenh_sx_id ?? '').trim();
-    if (!lenhId) continue;
-    const list = byLenh.get(lenhId) || [];
-    list.push(record);
-    byLenh.set(lenhId, list);
+  // Chia nhóm UUID để URL truy vấn không vượt giới hạn HTTP.
+  const idBatchSize = 200;
+  const pageSize = 1000;
+  for (let start = 0; start < ids.length; start += idBatchSize) {
+    const idBatch = ids.slice(start, start + idBatchSize);
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase
+        .from(SUPABASE_PRODUCTION_ORDER_LINES_TABLE)
+        .select('*')
+        .in('lenh_sx_id', idBatch)
+        .order('stt', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) {
+        if (!isMissingTableError(error)) {
+          console.error('Supabase lenh_sx_dong enrich error:', error);
+        }
+        return orders;
+      }
+
+      const page = (data || []) as Record<string, unknown>[];
+      for (const record of page) {
+        const lenhId = String(record.lenh_sx_id ?? '').trim();
+        if (!lenhId) continue;
+        const list = byLenh.get(lenhId) || [];
+        list.push(record);
+        byLenh.set(lenhId, list);
+      }
+      if (page.length < pageSize) break;
+    }
   }
 
   return orders.map(order => {
@@ -9672,6 +9746,7 @@ async function startServer() {
       }
     });
   } else {
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { immutable: true, maxAge: '1y' }));
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       const urlPath = (req.url || '/').split('?')[0] || '/';
@@ -11702,6 +11777,80 @@ export function createApp() {
     }
   });
 
+  const ORDER_LOCK_TABLE = 'don_hang_chot_ngay';
+  const orderDeliveryDateOf = (row: Record<string, unknown> | null | undefined) => {
+    if (!row) return '';
+    const raw = String(row.ngay_giao_hang ?? row.ngay_giao ?? row.delivery_date ?? '');
+    return raw.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? '';
+  };
+  /** Trả về bản ghi chốt nếu ngày giao của đơn đã chốt; bảng chưa tạo thì coi như chưa chốt. */
+  const findOrderDayLock = async (row: Record<string, unknown> | null | undefined) => {
+    const date = orderDeliveryDateOf(row);
+    if (!supabase || !date) return null;
+    const { data, error } = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (error) {
+      if (!isMissingTableError(error)) console.error('Supabase don_hang_chot_ngay read error:', error);
+      return null;
+    }
+    return data;
+  };
+
+  app.get('/api/don-hang-chot-ngay', async (_req, res) => {
+    if (!supabase) return res.json({ locks: [] });
+    const { data, error } = await supabase.from(ORDER_LOCK_TABLE).select('*').order('ngay_giao', { ascending: false });
+    if (error) {
+      if (isMissingTableError(error)) return res.json({ locks: [] });
+      return res.status(500).json({ error: `Không thể tải danh sách ngày đã chốt. ${error.message}` });
+    }
+    return res.json({ locks: data || [] });
+  });
+
+  app.post('/api/don-hang-chot-ngay', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const date = String(req.body?.date ?? '').trim();
+    const user = String(req.body?.user ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Ngày chốt không hợp lệ.' });
+    if (!user) return res.status(400).json({ error: 'Thiếu tài khoản chốt.' });
+    const existing = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (existing.data) return res.status(409).json({ error: 'Ngày này đã được chốt.', lock: existing.data });
+    const { data, error } = await supabase
+      .from(ORDER_LOCK_TABLE)
+      .insert({ ngay_giao: date, nguoi_chot: user, chot_luc: new Date().toISOString() })
+      .select('*')
+      .single();
+    if (error) {
+      const message = isMissingTableError(error)
+        ? `Bảng ${ORDER_LOCK_TABLE} chưa tồn tại. Hãy chạy supabase-don-hang-chot-ngay.sql trong Supabase SQL Editor.`
+        : `Không thể chốt ngày. ${error.message}`;
+      return res.status(500).json({ error: message });
+    }
+    return res.status(201).json({ success: true, lock: data });
+  });
+
+  app.post('/api/don-hang-chot-ngay/xac-nhan', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const date = String(req.body?.date ?? '').trim();
+    const user = String(req.body?.user ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Ngày không hợp lệ.' });
+    if (!user) return res.status(400).json({ error: 'Thiếu tài khoản xác nhận.' });
+    const { data: lock } = await supabase.from(ORDER_LOCK_TABLE).select('*').eq('ngay_giao', date).maybeSingle();
+    if (!lock) return res.status(409).json({ error: 'Ngày này chưa được chốt.' });
+    if (lock.xac_nhan_luc) return res.status(409).json({ error: 'Ngày này đã được Quản đốc xác nhận.', lock });
+    const { data, error } = await supabase
+      .from(ORDER_LOCK_TABLE)
+      .update({ xac_nhan_boi: user, xac_nhan_luc: new Date().toISOString() })
+      .eq('ngay_giao', date)
+      .select('*')
+      .single();
+    if (error) {
+      const message = isMissingColumnError(error)
+        ? 'Bảng don_hang_chot_ngay thiếu cột xác nhận. Hãy chạy lại supabase-don-hang-chot-ngay.sql.'
+        : `Không thể xác nhận. ${error.message}`;
+      return res.status(500).json({ error: message });
+    }
+    return res.json({ success: true, lock: data });
+  });
+
   app.get('/api/don-hang', async (_req, res) => {
     if (!supabase) {
       return res.json({ orders: [], total: 0, source: 'local' });
@@ -11776,11 +11925,15 @@ export function createApp() {
 
       const { data: existingOrder } = await supabase
         .from(SUPABASE_ORDERS_TABLE)
-        .select('da_in')
+        .select('*')
         .eq('id', id)
         .maybeSingle();
       if (existingOrder?.da_in) {
         return res.status(409).json({ error: 'Đơn hàng đã in, không thể sửa nữa.' });
+      }
+      const dayLock = await findOrderDayLock(existingOrder);
+      if (dayLock?.xac_nhan_luc) {
+        return res.status(409).json({ error: 'Ngày giao hàng của đơn này đã được xác nhận, không thể sửa.' });
       }
 
       const parsed = parseOrderBody(req.body);
@@ -11837,6 +11990,15 @@ export function createApp() {
       const id = String(req.params.id || '').trim();
       if (!id) {
         return res.status(400).json({ error: 'Thiếu ID đơn hàng.' });
+      }
+
+      const { data: orderToDelete } = await supabase
+        .from(SUPABASE_ORDERS_TABLE)
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (await findOrderDayLock(orderToDelete)) {
+        return res.status(409).json({ error: 'Ngày giao hàng của đơn này đã chốt, không thể xóa.' });
       }
 
       const { data, error } = await supabase
@@ -13036,7 +13198,21 @@ export function createApp() {
         const status = /liền mạch|đã tồn tại|dạng LXH/i.test(String(error.message || '')) ? 400 : 500;
         return res.status(status).json({ error: shippingOrderWriteError(error, SUPABASE_SHIPPING_ORDERS_TABLE) });
       }
-      return res.json({ success: true, order: data, warning: warning || undefined });
+      let reopenedSlips: string[] = [];
+      let reopenWarning = '';
+      if (req.body?.mo_lai_phieu_xuat === true && String(parsed.record.trang_thai || '') === 'Chờ xuất') {
+        try {
+          reopenedSlips = await reopenShippingOrderExportSlip(String(parsed.record.ma_lenh || ''));
+        } catch (reopenError: any) {
+          reopenWarning = `Đã lưu lệnh nhưng chưa mở lại được phiếu xuất kho: ${reopenError?.message || 'lỗi không xác định'}`;
+        }
+      }
+      return res.json({
+        success: true,
+        order: data,
+        warning: [warning, reopenWarning].filter(Boolean).join(' ') || undefined,
+        mo_lai_phieu_xuat: reopenedSlips
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi cập nhật lệnh xuất hàng.' });
     }
@@ -13845,8 +14021,10 @@ export function createApp() {
       // Phiếu đã có dòng trong DB: không tạo stub header rỗng (tránh Sửa phiếu mất CHI TIẾT NVL
       // khi dòng bị lọc loai_kho lệch so với tab đang xem).
       const headersWithAnyLines = new Set<string>();
-      for (let index = 0; index < codes.length; index += 100) {
-        const codeBatch = codes.slice(index, index + 100);
+      const codeBatches: string[][] = [];
+      for (let index = 0; index < codes.length; index += 100) codeBatches.push(codes.slice(index, index + 100));
+      const fetchLineBatch = async (codeBatch: string[]) => {
+        const out: any[] = [];
         for (let offset = 0; ; offset += pageSize) {
           const { data, error } = await supabaseKho
             .from(lineTable)
@@ -13855,8 +14033,16 @@ export function createApp() {
             .order('created_at', { ascending: false })
             .order('id', { ascending: false })
             .range(offset, offset + pageSize - 1);
-          if (error) return res.status(500).json({ error: `Không tải được ${lineTable}. ${error.message}` });
+          if (error) throw new Error(`Không tải được ${lineTable}. ${error.message}`);
           const rows = data || [];
+          out.push(...rows);
+          if (rows.length < pageSize) break;
+        }
+        return out;
+      };
+      const lineBatches = await mapInWaves(codeBatches, 6, fetchLineBatch);
+      for (const rows of lineBatches) {
+        {
           for (const line of rows) {
             const header = headerByCode.get(String(line.ma_phieu));
             if (!header) continue;
@@ -13908,7 +14094,6 @@ export function createApp() {
               da_in: Boolean(header.da_in)
             });
           }
-          if (rows.length < pageSize) break;
         }
       }
       for (const header of headers) {
@@ -14484,8 +14669,10 @@ export function createApp() {
       }
       const exported: Record<string, Record<string, number>> = {};
       const slipCodes = [...orderBySlip.keys()];
-      for (let i = 0; i < slipCodes.length; i += 50) {
-        const chunk = slipCodes.slice(i, i + 50);
+      const chunks: string[][] = [];
+      for (let i = 0; i < slipCodes.length; i += 50) chunks.push(slipCodes.slice(i, i + 50));
+      const fetchChunkRows = async (chunk: string[]) => {
+        const out: any[] = [];
         for (let from = 0; ; from += 1000) {
           const { data: rows, error: lineError } = await khoDb
             .from('xuat_kho')
@@ -14493,8 +14680,16 @@ export function createApp() {
             .in('loai', ['san_pham', 'nvl'])
             .in('ma_phieu', chunk)
             .range(from, from + 999);
-          if (lineError) return res.status(500).json({ error: lineError.message });
-          for (const row of rows || []) {
+          if (lineError) throw new Error(lineError.message);
+          out.push(...(rows || []));
+          if (!rows || rows.length < 1000) break;
+        }
+        return out;
+      };
+      const chunkRows = await mapInWaves(chunks, 8, fetchChunkRows);
+      for (const rows of chunkRows) {
+        {
+          for (const row of rows) {
             const order = orderBySlip.get(String(row.ma_phieu));
             const spRaw =
               warehouseProductCodePrefix(row.ma_sp) ||
@@ -14505,7 +14700,6 @@ export function createApp() {
             exported[order] ||= {};
             exported[order][sp] = (exported[order][sp] || 0) + (Number(row.so_luong) || 1);
           }
-          if (!rows || rows.length < 1000) break;
         }
       }
       return res.json({ exported });
@@ -21039,18 +21233,21 @@ export function createApp() {
    * từ mã gốc trước dấu `_`, kể cả khi RPC cũ chưa xử lý được khoảng trắng/case.
    */
   async function enrichProductTonKhoRows(
-    rows: TonKhoGopRow[],
+    rowsPromise: Promise<TonKhoGopRow[]>,
     tenKho: string | null = null
   ): Promise<TonKhoGopRow[]> {
-    if (!supabase) return rows;
+    if (!supabase) return rowsPromise;
 
-    const catalogRows = await loadAllTonKhoRows((from, to) => {
-      let query = supabase!
-        .from(SUPABASE_PRODUCTS_TABLE)
-        .select('ma_sp, ten_sp, don_vi, ten_kho, ton_dau_ky');
-      if (tenKho) query = query.eq('ten_kho', tenKho);
-      return query.range(from, to);
-    });
+    const [rows, catalogRows] = await Promise.all([
+      rowsPromise,
+      loadAllTonKhoRows((from, to) => {
+        let query = supabase!
+          .from(SUPABASE_PRODUCTS_TABLE)
+          .select('ma_sp, ten_sp, don_vi, ten_kho, ton_dau_ky');
+        if (tenKho) query = query.eq('ten_kho', tenKho);
+        return query.range(from, to);
+      })
+    ]);
     const catalogByCode = new Map<string, Record<string, unknown>>();
     catalogRows.forEach(record => {
       const key = normalizeTonKhoCatalogCode(record.ma_sp);
@@ -21101,6 +21298,40 @@ export function createApp() {
     });
   }
 
+  async function loadFinishedGoodsStockLines(
+    loaiPhieu: 'nhap' | 'xuat',
+    tenKho: string | null,
+    denNgay: string | null,
+    includeSlipDetails = false
+  ) {
+    if (!supabaseKho) throw new Error(`Chưa cấu hình DB kho (${SUPABASE_KHO_DB_LABEL}).`);
+    const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
+    const headerColumns = includeSlipDetails ? WAREHOUSE_HEADER_SELECT : 'ma_phieu, ngay, kho';
+    const lineColumns = 'id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong';
+    const [headerRows, lineRows] = await Promise.all([
+      fetchAllPagesParallel(withCount => {
+        let query = supabaseKho.from(headerTable)
+          .select(headerColumns, withCount ? { count: 'exact' } : undefined)
+          .eq('da_xoa', false)
+          .order('ma_phieu');
+        if (tenKho) query = query.eq('kho', tenKho);
+        if (denNgay) query = query.lte('ngay', denNgay);
+        return query.or('treo.is.null,treo.eq.false');
+      }),
+      fetchAllPagesParallel(withCount => supabaseKho
+        .from(lineTable)
+        .select(includeSlipDetails ? `${lineColumns}, created_at, ly_do` : lineColumns, withCount ? { count: 'exact' } : undefined)
+        .eq('loai', 'san_pham')
+        .order('id'))
+    ]);
+    const headers = new Map(headerRows.filter(row => row.ngay).map(row => [String(row.ma_phieu), row]));
+    return lineRows.flatMap(line => {
+      const header = headers.get(String(line.ma_phieu));
+      const code = String(line.ma_sp_quet ?? '').trim() || String(line.ma_sp ?? '').trim();
+      return header && code ? [{ line, header, code }] : [];
+    });
+  }
+
   // Tồn thành phẩm theo từng mã QR: nhap_kho/xuat_kho (+ header phieu_nhap/phieu_xuat) ở DB kho.
   // Tồn đầu kỳ = nhập - xuất của mọi ngày trước tuNgay, nên tồn đầu hôm sau = tồn cuối hôm trước.
   async function loadTonKhoSanPhamFromKho(
@@ -21108,58 +21339,29 @@ export function createApp() {
     tuNgay: string | null,
     denNgay: string | null
   ): Promise<TonKhoGopRow[]> {
-    if (!supabaseKho) throw new Error(`Chưa cấu hình DB kho (${SUPABASE_KHO_DB_LABEL}).`);
-    const pageSize = 1000;
     const rowsByCode = new Map<string, TonKhoGopRow>();
     await Promise.all((['nhap', 'xuat'] as const).map(async loaiPhieu => {
-      const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
-      const headers = new Map<string, { ngay: string; kho: string }>();
-      for (let offset = 0; ; offset += pageSize) {
-        let query = supabaseKho.from(headerTable).select('ma_phieu, ngay, kho, treo').eq('da_xoa', false).order('ma_phieu');
-        if (tenKho) query = query.eq('kho', tenKho);
-        if (denNgay) query = query.lte('ngay', denNgay);
-        const { data, error } = await query.range(offset, offset + pageSize - 1);
-        if (error) throw error;
-        for (const row of data || []) {
-          if (row.treo) continue;
-          headers.set(String(row.ma_phieu), { ngay: String(row.ngay ?? '').slice(0, 10), kho: String(row.kho ?? '').trim() });
+      const stockLines = await loadFinishedGoodsStockLines(loaiPhieu, tenKho, denNgay);
+      for (const { line, header, code } of stockLines) {
+        const qty = Number(line.so_luong) || 0;
+        let row = rowsByCode.get(code);
+        if (!row) {
+          row = {
+            ma: code,
+            ten: String(line.ten_sp ?? '').trim() || code,
+            don_vi: String(line.don_vi ?? '').trim() || null,
+            ten_kho: String(header.kho ?? '').trim() || tenKho,
+            ton_dau_ky: 0,
+            nhap_trong_ky: 0,
+            xuat_trong_ky: 0,
+            ton_cuoi_ky: 0
+          };
+          rowsByCode.set(code, row);
         }
-        if (!data || data.length < pageSize) break;
-      }
-      for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabaseKho
-          .from(lineTable)
-          .select('id, ma_phieu, ma_sp, ma_sp_quet, ten_sp, don_vi, so_luong')
-          .eq('loai', 'san_pham')
-          .order('id')
-          .range(offset, offset + pageSize - 1);
-        if (error) throw error;
-        for (const line of data || []) {
-          const header = headers.get(String(line.ma_phieu));
-          if (!header || !header.ngay) continue;
-          const code = String(line.ma_sp_quet ?? '').trim() || String(line.ma_sp ?? '').trim();
-          if (!code) continue;
-          const qty = Number(line.so_luong) || 0;
-          let row = rowsByCode.get(code);
-          if (!row) {
-            row = {
-              ma: code,
-              ten: String(line.ten_sp ?? '').trim() || code,
-              don_vi: String(line.don_vi ?? '').trim() || null,
-              ten_kho: header.kho || tenKho,
-              ton_dau_ky: 0,
-              nhap_trong_ky: 0,
-              xuat_trong_ky: 0,
-              ton_cuoi_ky: 0
-            };
-            rowsByCode.set(code, row);
-          }
-          const signed = loaiPhieu === 'nhap' ? qty : -qty;
-          if (tuNgay && header.ngay < tuNgay) row.ton_dau_ky += signed;
-          else if (loaiPhieu === 'nhap') row.nhap_trong_ky += qty;
-          else row.xuat_trong_ky += qty;
-        }
-        if (!data || data.length < pageSize) break;
+        const signed = loaiPhieu === 'nhap' ? qty : -qty;
+        if (tuNgay && String(header.ngay).slice(0, 10) < tuNgay) row.ton_dau_ky += signed;
+        else if (loaiPhieu === 'nhap') row.nhap_trong_ky += qty;
+        else row.xuat_trong_ky += qty;
       }
     }));
     return [...rowsByCode.values()].map(row => ({
@@ -21181,8 +21383,8 @@ export function createApp() {
     }
     if (loaiKho === 'san_pham') {
       try {
-        const rows = await loadTonKhoSanPhamFromKho(tenKho, tuNgay, denNgay);
-        return { data: await enrichProductTonKhoRows(rows, tenKho), error: null };
+        const rowsPromise = loadTonKhoSanPhamFromKho(tenKho, tuNgay, denNgay);
+        return { data: await enrichProductTonKhoRows(rowsPromise, tenKho), error: null };
       } catch (err: any) {
         return { data: null, error: { message: err?.message || 'Không thể tính tồn thành phẩm từ nhập/xuất kho.' } as any };
       }
@@ -21347,32 +21549,52 @@ export function createApp() {
       const now = new Date();
       const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-      const stock = await loadTonKhoGop(loaiKho, tenKho, null, today);
+      const stockPromise = loadTonKhoGop(loaiKho, tenKho, null, today);
+      // Phiếu treo chạy song song với tính tồn và đọc ngưỡng.
+      const treoPromise = (async () => {
+        // Phiếu treo (chưa tính vào tồn) — cảnh báo phiếu để lâu.
+        const treo: Array<{ ma_phieu: string; loai: 'nhap' | 'xuat'; ngay: string; kho: string; so_ngay: number }> = [];
+        if (supabaseKho) {
+          for (const loaiPhieu of ['nhap', 'xuat'] as const) {
+            let query = supabaseKho.from(warehouseTables(loaiPhieu).header).select('ma_phieu, ngay, kho').eq('da_xoa', false).eq('treo', true);
+            if (tenKho) query = query.eq('kho', tenKho);
+            const { data, error } = await query.limit(500);
+            if (error) continue;
+            for (const row of data || []) {
+              const ngay = String(row.ngay ?? '').slice(0, 10);
+              const days = ngay ? Math.floor((Date.parse(today) - Date.parse(ngay)) / 86400000) : 0;
+              treo.push({ ma_phieu: String(row.ma_phieu), loai: loaiPhieu, ngay, kho: String(row.kho ?? ''), so_ngay: days });
+            }
+          }
+          treo.sort((a, b) => b.so_ngay - a.so_ngay);
+        }
+        return treo;
+      })();
+      // Ngưỡng tồn tối thiểu nằm trên danh mục; thiếu cột (chưa chạy SQL) thì coi như chưa đặt ngưỡng.
+      const catalog = kiemSoatTonCatalogTable(loaiKho);
+      const thresholdsPromise = fetchAllPagesParallel(
+        withCount => supabase.from(catalog.table).select(`${catalog.code}, so_luong_ton_toi_thieu`, withCount ? { count: 'exact' } : undefined).order(catalog.code),
+        1000
+      );
+      const [stockResult, thresholdsResult] = await Promise.allSettled([stockPromise, thresholdsPromise]);
+      if (stockResult.status === 'rejected') throw stockResult.reason;
+      const stock = stockResult.value;
       if (stock.error) {
         return res.status(500).json({ error: stock.error.message || 'Không thể tính tồn kho.' });
       }
       const balances = groupTonKhoRowsByPrefix(Array.isArray(stock.data) ? (stock.data as TonKhoGopRow[]) : []);
 
-      // Ngưỡng tồn tối thiểu nằm trên danh mục; thiếu cột (chưa chạy SQL) thì coi như chưa đặt ngưỡng.
-      const catalog = kiemSoatTonCatalogTable(loaiKho);
       const minByCode = new Map<string, number | null>();
       let thresholdColumnMissing = false;
-      for (let from = 0; ; from += 1000) {
-        const { data, error } = await supabase
-          .from(catalog.table)
-          .select(`${catalog.code}, so_luong_ton_toi_thieu`)
-          .range(from, from + 999);
-        if (error) {
-          if (isMissingColumnError(error)) thresholdColumnMissing = true;
-          else throw error;
-          break;
-        }
-        for (const row of (data || []) as unknown as Array<Record<string, unknown>>) {
+      if (thresholdsResult.status === 'fulfilled') {
+        for (const row of thresholdsResult.value as Array<Record<string, unknown>>) {
           const key = normalizeTonKhoCatalogCode(row[catalog.code]);
           const min = row.so_luong_ton_toi_thieu;
           if (key) minByCode.set(key, min === null || min === undefined || min === '' ? null : Number(min));
         }
-        if (!data || data.length < 1000) break;
+      } else {
+        if (isMissingColumnError(thresholdsResult.reason)) thresholdColumnMissing = true;
+        else throw thresholdsResult.reason;
       }
 
       const round3 = (n: number) => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -21407,22 +21629,7 @@ export function createApp() {
       const summary = { am: 0, duoi_toi_thieu: 0, sap_het: 0, on_dinh: 0, chua_dat_nguong: 0, tong: items.length };
       for (const item of items) summary[item.status] += 1;
 
-      // Phiếu treo (chưa tính vào tồn) — cảnh báo phiếu để lâu.
-      const treo: Array<{ ma_phieu: string; loai: 'nhap' | 'xuat'; ngay: string; kho: string; so_ngay: number }> = [];
-      if (supabaseKho) {
-        for (const loaiPhieu of ['nhap', 'xuat'] as const) {
-          let query = supabaseKho.from(warehouseTables(loaiPhieu).header).select('ma_phieu, ngay, kho').eq('da_xoa', false).eq('treo', true);
-          if (tenKho) query = query.eq('kho', tenKho);
-          const { data, error } = await query.limit(500);
-          if (error) continue;
-          for (const row of data || []) {
-            const ngay = String(row.ngay ?? '').slice(0, 10);
-            const days = ngay ? Math.floor((Date.parse(today) - Date.parse(ngay)) / 86400000) : 0;
-            treo.push({ ma_phieu: String(row.ma_phieu), loai: loaiPhieu, ngay, kho: String(row.kho ?? ''), so_ngay: days });
-          }
-        }
-        treo.sort((a, b) => b.so_ngay - a.so_ngay);
-      }
+      const treo = await treoPromise;
 
       return res.json({ items, summary, treo, thresholdColumnMissing, ngay: today, source: 'supabase' });
     } catch (err: any) {
@@ -21486,23 +21693,26 @@ export function createApp() {
       const codeKey = normalizeWarehouseMovementCode(ma);
       const isProduct = loaiKho === 'san_pham';
 
-      const rows = await loadWarehouseMovementsFromKho({
-        loaiPhieu: loai,
-        loaiKho,
-        tenKho: tenKho || undefined,
-        toDate: today,
-        treo: false
-      });
-
-      const matchesCode = (row: Record<string, any>) => {
-        const candidates = isProduct
-          ? [row.ma_sp, row.ma_sp_quet]
-          : [row.ma_npl, row.ma_sp];
-        return candidates.some(value => {
-          const actual = normalizeWarehouseMovementCode(value);
-          return Boolean(actual) && (actual === codeKey || actual.startsWith(`${codeKey}_`) || actual.startsWith(`${codeKey}-`));
-        });
-      };
+      const rows = isProduct
+        ? (await loadFinishedGoodsStockLines(loai, tenKho, today, true))
+            .filter(({ code }) => extractTonKhoPrefix(code) === ma)
+            .map(({ line, header, code }) => ({
+              ...mapKhoLineToMovement(line, header, loai),
+              ma_sp: code,
+              ten_sp: line.ten_sp || ten
+            }))
+        : (await loadWarehouseMovementsFromKho({
+            loaiPhieu: loai,
+            loaiKho,
+            tenKho: tenKho || undefined,
+            toDate: today,
+            treo: false
+          })).filter(row =>
+            [row.ma_npl, row.ma_sp].some(value => {
+              const actual = normalizeWarehouseMovementCode(value);
+              return Boolean(actual) && (actual === codeKey || actual.startsWith(`${codeKey}_`) || actual.startsWith(`${codeKey}-`));
+            })
+          );
 
       const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -21534,7 +21744,6 @@ export function createApp() {
       };
 
       const movements = rows
-        .filter(matchesCode)
         .map(row => {
           const when = resolveNgayGio(row);
           return {
@@ -21646,7 +21855,9 @@ export function createApp() {
         loai_kho: loaiKho,
         ten_kho: tenKho,
         den_ngay: today,
-        tong: round3(days.reduce((sum, day) => sum + day.tong, 0)),
+        tong: isProduct
+          ? round3(movements.reduce((sum, line) => sum + line.so_luong, 0))
+          : round3(days.reduce((sum, day) => sum + day.tong, 0)),
         so_phieu: days.reduce((sum, day) => sum + day.so_phieu, 0),
         so_dong: movements.length,
         days,

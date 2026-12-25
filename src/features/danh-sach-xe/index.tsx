@@ -49,6 +49,7 @@ import {
 } from '../../components/shared/table';
 import {
   CustomerPaymentsView,
+  upsertVehicleRow,
   VehicleDeliveryRequestsView,
   VehicleDeliveryRouteView,
   VehicleExpensesView,
@@ -429,7 +430,8 @@ export function VehiclesPanel({
     if (!window.confirm(`Xóa xe ${vehicle.bien_so_xe}?`)) return;
     try {
       await readJsonResponse(await fetch(`/api/danh-sach-xe/${encodeURIComponent(vehicle.id)}`, { method: 'DELETE' }));
-      await loadVehicles();
+      setError('');
+      setVehicles(prev => prev.filter(row => row.id !== vehicle.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa xe.');
     }
@@ -439,10 +441,23 @@ export function VehiclesPanel({
     if (!window.confirm(`Xóa dòng đối chiếu của ${row.ten_tai_xe}?`)) return;
     try {
       await readJsonResponse(await fetch(`/api/doi-chieu-lai-xe/${encodeURIComponent(row.id)}`, { method: 'DELETE' }));
-      await loadRows();
+      setError('');
+      setRows(prev => prev.filter(item => item.id !== row.id));
     } catch (deleteError: any) {
       setError(deleteError.message || 'Không thể xóa dòng đối chiếu.');
     }
+  };
+
+  const afterVehicleWrite = async (raw: unknown, previousId?: string) => {
+    const [saved] = normalizeVehicles({ vehicles: [raw] });
+    if (!saved?.id || !saved.loai_xe || !saved.bien_so_xe || !raw || typeof raw !== 'object' ||
+      !Object.keys(saved).every(field => Object.hasOwn(raw, field))) {
+      await loadVehicles();
+      return;
+    }
+    setError('');
+    setVehicles(prev => upsertVehicleRow(prev, saved, previousId));
+    setViewingVehicle(prev => prev && prev.id === (previousId || saved.id) ? saved : prev);
   };
 
   return (
@@ -772,7 +787,7 @@ export function VehiclesPanel({
           vehicle={viewingVehicle}
           canEdit={canEdit}
           onClose={() => setViewingVehicle(null)}
-          onDocumentsChanged={loadVehicles}
+          onDocumentsChanged={raw => afterVehicleWrite(raw, viewingVehicle.id)}
           onEdit={() => {
             setVehicleModal({ mode: 'edit', vehicle: viewingVehicle });
             setViewingVehicle(null);
@@ -786,9 +801,9 @@ export function VehiclesPanel({
           drivers={drivers}
           vehicleTypeOptions={vehicles.map(vehicle => vehicle.loai_xe)}
           onClose={() => setVehicleModal(null)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setVehicleModal(null);
-            await loadVehicles();
+            await afterVehicleWrite(raw, vehicleModal.vehicle?.id);
           }}
         />
       )}
@@ -800,9 +815,19 @@ export function VehiclesPanel({
           defaultYear={year}
           defaultMonth={month}
           onClose={() => setRowModal(null)}
-          onSaved={async () => {
+          onSaved={async raw => {
             setRowModal(null);
-            await loadRows();
+            const [saved] = normalizeReconciliationRows({ rows: [raw] });
+            if (!saved?.id || !saved.nam || !saved.thang || !saved.ten_tai_xe || !raw ||
+              typeof raw !== 'object' || !Object.keys(saved).every(field => Object.hasOwn(raw, field))) {
+              await loadRows();
+              return;
+            }
+            setError('');
+            const previousId = rowModal.row?.id;
+            setRows(prev => saved.nam === year && saved.thang === month
+              ? upsertVehicleRow(prev, saved, previousId)
+              : prev.filter(row => row.id !== (previousId || saved.id)));
           }}
         />
       )}
@@ -893,7 +918,7 @@ function VehicleDetailModal({
   vehicle: Vehicle;
   onClose: () => void;
   onEdit: () => void;
-  onDocumentsChanged: () => void | Promise<void>;
+  onDocumentsChanged: (raw: unknown) => void | Promise<void>;
   canEdit?: boolean;
 }) {
   const [activeTab, setActiveTab] = useState<'info' | 'documents'>('info');
@@ -1190,7 +1215,7 @@ function VehicleDetailModal({
                         anh: newDocumentImages
                       }
                     ];
-                    await readJsonResponse(await fetch(`/api/danh-sach-xe/${encodeURIComponent(vehicle.id)}`, {
+                    const data = await readJsonResponse(await fetch(`/api/danh-sach-xe/${encodeURIComponent(vehicle.id)}`, {
                       method: 'PUT',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ ...vehicle, giay_to: nextDocuments })
@@ -1199,7 +1224,7 @@ function VehicleDetailModal({
                     setNewDocumentName('');
                     setNewDocumentImages([]);
                     setIsAddingDocument(false);
-                    await onDocumentsChanged();
+                    await onDocumentsChanged(data?.vehicle);
                   } catch (saveError: any) {
                     setDocumentError(saveError.message || 'Không thể lưu giấy tờ.');
                   } finally {
@@ -1370,7 +1395,7 @@ function VehicleModal({
   drivers: DriverOption[];
   vehicleTypeOptions?: string[];
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<VehicleForm>(
     initial
@@ -1458,12 +1483,12 @@ function VehicleModal({
     setError('');
     try {
       const endpoint = initial ? `/api/danh-sach-xe/${encodeURIComponent(initial.id)}` : '/api/danh-sach-xe';
-      await readJsonResponse(await fetch(endpoint, {
+      const data = await readJsonResponse(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form)
       }));
-      await onSaved();
+      await onSaved(data?.vehicle);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu xe.');
     } finally {
@@ -1655,7 +1680,7 @@ function ReconciliationModal({
   defaultYear: number;
   defaultMonth: number;
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<ReconciliationForm>(
     initial ? { ...initial } : { ...emptyReconciliationForm(), nam: defaultYear, thang: defaultMonth }
@@ -1672,12 +1697,12 @@ function ReconciliationModal({
     setError('');
     try {
       const endpoint = initial ? `/api/doi-chieu-lai-xe/${encodeURIComponent(initial.id)}` : '/api/doi-chieu-lai-xe';
-      await readJsonResponse(await fetch(endpoint, {
+      const data = await readJsonResponse(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form)
       }));
-      await onSaved();
+      await onSaved(data?.row);
     } catch (saveError: any) {
       setError(saveError.message || 'Không thể lưu dòng đối chiếu.');
     } finally {

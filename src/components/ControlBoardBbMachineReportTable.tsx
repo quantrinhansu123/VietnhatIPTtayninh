@@ -4028,7 +4028,7 @@ export default function ControlBoardBbMachineReportTable({
             className="flex h-full min-h-[96px] flex-col p-3.5"
                 title={
                   isInsulationMachine
-                    ? 'Từ Hàng lỗi hỏng trên BC sản lượng: SP lỗi + RAC MANG / MT-HANG RAC'
+                    ? 'Từ Hàng lỗi hỏng trên BC sản lượng: SP lỗi + RAC / R-MX / RAC MANG / MT-HANG RAC'
                     : 'Từ Hàng lỗi hỏng trên BC sản lượng: SP lỗi + SP rác (trừ rác màng)'
                 }
           >
@@ -4064,7 +4064,7 @@ export default function ControlBoardBbMachineReportTable({
                 className="min-w-0"
                 title={
                   isInsulationMachine
-                    ? 'Σ RAC MANG + MT-HANG RAC từ /danh-sach-bao-cao-san-luong (= cột Tổng rác màng)'
+                    ? 'Σ RAC + R-MX + RAC MANG + MT-HANG RAC từ /danh-sach-bao-cao-san-luong (= cột Tổng rác màng)'
                     : 'Σ trọng lượng phiếu Báo cáo sản lượng · loại SP rác (Kho rác), trừ rác màng'
                 }
               >
@@ -5315,7 +5315,7 @@ export default function ControlBoardBbMachineReportTable({
                 </th>
                 <th
                   className="px-4 py-3.5 text-right font-semibold text-zinc-800"
-                  title="Σ trọng lượng phiếu /danh-sach-bao-cao-san-luong · mã RAC MANG + MT-HANG RAC (ngày · ca · máy)"
+                  title="Σ trọng lượng phiếu /danh-sach-bao-cao-san-luong · mã RAC + R-MX + RAC MANG + MT-HANG RAC (ngày · ca · máy)"
                 >
                   Tổng rác màng
                 </th>
@@ -5402,7 +5402,7 @@ export default function ControlBoardBbMachineReportTable({
                         </td>
                         <td
                           className="px-4 py-3 text-right font-mono font-bold text-zinc-800"
-                          title="Σ RAC MANG + MT-HANG RAC từ /danh-sach-bao-cao-san-luong · khớp ngày · ca · máy"
+                          title="Σ RAC + R-MX + RAC MANG + MT-HANG RAC từ /danh-sach-bao-cao-san-luong · khớp ngày · ca · máy"
                         >
                           {filmScrapKg > 0 ? formatKg(filmScrapKg, 2) : '—'}
                         </td>

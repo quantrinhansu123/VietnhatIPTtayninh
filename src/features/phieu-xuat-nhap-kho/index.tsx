@@ -1459,6 +1459,8 @@ export function WarehouseSlipPanel({
   const [shippingOrderId, setShippingOrderId] = useState('');
   /** Túi trong lệnh xuất không quét QR: thủ công chọn mã + nhập SL ở tab Lập phiếu (desktop). */
   const [extraBagLines, setExtraBagLines] = useState<Array<{ code: string; quantity: string }>>([]);
+  // Sửa trực tiếp SL túi (nhập tay, không QR) trong bảng Tổng hợp: key = mã túi đã chuẩn hóa, value = SL mới.
+  const [bagQtyEdits, setBagQtyEdits] = useState<Record<string, string>>({});
   const [exportedByOrder, setExportedByOrder] = useState<Record<string, Record<string, number>>>({});
   const [exportedRefreshNonce, setExportedRefreshNonce] = useState(0);
   const [reason, setReason] = useState('');
@@ -3031,9 +3033,12 @@ export function WarehouseSlipPanel({
   const previouslyExported = normalizeExportedProductQty(resolveExportedByOrderCode(exportedByOrder, selectedShippingOrderCode));
   const shippingOrderScanRows = shippingOrderItems.map(item => {
     const key = normalizeMaterialCodeKey(item.code);
+    const editedBagQty = bagQtyEdits[key];
     return {
       ...item,
-      scanned: (savedQtyByOrderCode.get(key) || 0) + (pendingQtyByOrderCode.get(key) || 0) + (extraBagQtyByCode.get(key) || 0),
+      scanned: editedBagQty !== undefined
+        ? Number(editedBagQty) || 0
+        : (savedQtyByOrderCode.get(key) || 0) + (pendingQtyByOrderCode.get(key) || 0) + (extraBagQtyByCode.get(key) || 0),
       exported: previouslyExported[key] || 0,
       pending: 0
     };
@@ -3048,6 +3053,9 @@ export function WarehouseSlipPanel({
       : note.trim();
   const blockOverShippingExport =
     slipType === 'xuat' && warehouseKind === 'san_pham' && Boolean(shippingOrderId) && shippingOrderScanOver.length > 0;
+  // Lưu phiếu xuất TP theo lệnh chỉ khi đã xuất đủ (Lưu đợt vẫn cho lưu từng phần).
+  const blockShortShippingExport =
+    slipType === 'xuat' && warehouseKind === 'san_pham' && Boolean(shippingOrderId) && shippingOrderScanShort.length > 0;
   const productDetailSlipCode = String(editSlipCode || newSlipCode || '').trim();
 
   useEffect(() => {
@@ -3159,6 +3167,7 @@ export function WarehouseSlipPanel({
 
   useEffect(() => {
     if (!showProductExportTabs || productExportView !== 'lap-phieu' || isEditingProductInbound || loadingProductSummary || productSummaryError) return;
+    setBagQtyEdits({});
     setLines(savedProductSummary.map(row => {
       const code = String(row.ma_sp || '').trim();
       const codeKey = normalizeMaterialCodeKey(warehouseCodePrefix(code));
@@ -4279,6 +4288,14 @@ export function WarehouseSlipPanel({
       setFormError(showSaveFailure('Số lượng đã xuất và đang quét vượt số lượng lệnh xuất.'));
       return;
     }
+    if (blockShortShippingExport) {
+      const short = shippingOrderScanShort
+        .map(item => `${item.code}: ${formatRollQty(Math.round((item.exported + item.scanned) * 10000) / 10000)}/${formatRollQty(item.qty)}`)
+        .join('; ');
+      setFormError(showSaveFailure(`Chưa đủ số lượng theo lệnh xuất hàng, không thể lưu phiếu. ${short}`));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const scannedCodeKeys = new Set(
       [...scannedFullCodesByPrefixRef.current.values()]
         .flatMap(codes => [...codes.values()])
@@ -4751,7 +4768,7 @@ export function WarehouseSlipPanel({
                       {formatNumber(item.qty, Number.isInteger(item.qty) ? 0 : 2)}
                     </td>
                     <td className={`px-1 py-2 text-center font-bold tabular-nums sm:px-2 ${over ? 'text-rose-700' : enough ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {formatRollQty(Math.round(item.scanned * 10000) / 10000)}
+                      {formatRollQty(Math.round((item.exported + item.scanned) * 10000) / 10000)}
                       {over ? <span className="block text-[10px] font-semibold leading-tight sm:inline sm:ml-1 sm:text-xs">(vượt)</span> : null}
                     </td>
                   </tr>
@@ -5558,7 +5575,7 @@ export function WarehouseSlipPanel({
           </div>
 
           {showProductExportTabs && productExportView === 'lap-phieu' && !isEditingProductInbound ? (
-            <div className="w-full min-w-0 overflow-x-hidden">
+            <div className="w-full min-w-0">
               {(() => {
                 // Tick ≥1 phiếu → bảng hạch toán gộp tất cả phiếu đã chọn; không tick → theo phiếu đang mở.
                 const useBulkSlipTotals = machineBatchSelectedCount > 0;
@@ -5570,14 +5587,20 @@ export function WarehouseSlipPanel({
                   : 'Chưa có sản phẩm đã quét cho phiếu này.';
                 return (
                   <>
-              <table className="w-full table-fixed border-collapse text-left text-xs">
+              <div
+                role="region"
+                aria-label="Tổng hợp sản phẩm đã quét"
+                tabIndex={0}
+                className="max-h-[min(50dvh,24rem)] overflow-y-auto [-webkit-overflow-scrolling:touch] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-400 md:max-h-none md:overflow-visible"
+              >
+              <table className="w-full table-fixed border-separate border-spacing-0 text-left text-xs">
                 <colgroup>
                   <col style={{ width: '12%' }} />
                   <col style={{ width: '26%' }} />
                   <col style={{ width: '38%' }} />
                   <col style={{ width: '24%' }} />
                 </colgroup>
-                <thead>
+                <thead className="sticky top-0 z-[1] md:static">
                   <tr className="bg-[#e8f0ed] text-[11px] leading-tight font-semibold text-zinc-700">
                     <th className="overflow-hidden px-1 py-2 text-center font-black">STT</th>
                     <th className="overflow-hidden px-1 py-2 text-center font-black">Mã TP</th>
@@ -5600,7 +5623,35 @@ export function WarehouseSlipPanel({
                             {row.ten_sp || item?.name || '—'}
                           </div>
                         </td>
-                        <td className="px-1 py-2 text-center font-bold tabular-nums">{formatNumber(Number(row.so_luong) || 0)}</td>
+                        <td className="px-1 py-2 text-center font-bold tabular-nums">
+                          {(() => {
+                            const bagKey = normalizeMaterialCodeKey(warehouseCodePrefix(row.ma_sp));
+                            const isBagRow = /t[úu]i/i.test(String(row.ten_sp || item?.name || ''));
+                            if (!isBagRow || useBulkSlipTotals || slipType !== 'xuat' || !(editSlipCode ? canEdit : canCreate)) {
+                              return formatNumber(Number(row.so_luong) || 0);
+                            }
+                            const editedValue = bagQtyEdits[bagKey] ?? String(row.so_luong ?? 0);
+                            return (
+                              <input
+                                type="number"
+                                min={0}
+                                value={editedValue}
+                                title="Túi nhập tay: sửa số lượng rồi bấm Lưu phiếu"
+                                aria-label={`Số lượng ${row.ma_sp}`}
+                                onChange={event => {
+                                  const next = event.target.value;
+                                  setBagQtyEdits(current => ({ ...current, [bagKey]: next }));
+                                  setLines(current => current.map(line =>
+                                    normalizeMaterialCodeKey(warehouseCodePrefix(line.code)) === bagKey
+                                      ? { ...line, quantity: next, documentQuantity: next }
+                                      : line
+                                  ));
+                                }}
+                                className={`${warehouseFieldClass} mx-auto w-full max-w-24 min-w-0 text-center font-bold tabular-nums`}
+                              />
+                            );
+                          })()}
+                        </td>
                       </tr>
                     );
                   })}
@@ -5609,6 +5660,7 @@ export function WarehouseSlipPanel({
                   ) : null}
                 </tbody>
               </table>
+              </div>
               {slipType === 'xuat' && bagOptions.length > 0 && (editSlipCode ? canEdit : canCreate) ? (
                 <div className="mt-2 hidden space-y-1.5 px-3 md:block">
                   {extraBagLines.map((bag, index) => {
@@ -5918,8 +5970,8 @@ export function WarehouseSlipPanel({
             <button
               type="button"
               onClick={() => void handleSave(false)}
-              disabled={isSaving || blockOverShippingExport}
-              title={blockOverShippingExport ? "Vuot so luong lenh xuat" : undefined}
+              disabled={isSaving || blockOverShippingExport || blockShortShippingExport}
+              title={blockOverShippingExport ? 'Vượt số lượng lệnh xuất' : blockShortShippingExport ? 'Chưa đủ số lượng theo lệnh xuất' : undefined}
               className="flex h-11 items-center gap-1.5 rounded-xl bg-[#ef1b2d] px-5 text-xs font-extrabold text-white transition hover:bg-[#b30d1c] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -8016,7 +8068,6 @@ export function WarehouseHistoryPanel({
                             <button type="button" onClick={() => handlePrintSlipByCode(slip.slipCode, true)} title="In phiếu" className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-[#ef1b2d] transition hover:bg-red-50">
                               <Printer className="h-4 w-4" />
                             </button>
-
                           </div>
                         </RowActionsMenu>
                       </div>

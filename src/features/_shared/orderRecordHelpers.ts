@@ -22,6 +22,7 @@ export interface OrderRow {
   quantity: string;
   note: string;
   orderDate: string;
+  deliveryDate?: string;
   createdAt: string;
   productionOrder?: string;
   daIn?: boolean;

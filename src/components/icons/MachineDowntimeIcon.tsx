@@ -1,4 +1,4 @@
-import iconUrl from '../../assets/icon-phieu-bao-dung-may.png';
+import iconUrl from '../../assets/icon-phieu-bao-dung-may.webp';
 
 export default function MachineDowntimeIcon({ className = 'h-10 w-10' }: { className?: string }) {
   return (

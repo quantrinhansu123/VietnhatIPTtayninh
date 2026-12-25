@@ -334,6 +334,23 @@ export function SalesInvoicesPanel({
     }
   };
 
+  const upsertInvoiceLocal = (raw: unknown, previousId: string | null): boolean => {
+    const [saved] = normalizeInvoices({ invoices: [raw] });
+    if (!saved?.id || !saved.ma_phieu || !saved.ten_khach_hang || !saved.chi_tiet.length) return false;
+    if (saved.chi_tiet.some(line => (!line.ma_sp && !line.ten_sp) || line.so_luong <= 0)) return false;
+
+    setInvoices(prev => {
+      let index = prev.findIndex(invoice => invoice.id === (previousId || saved.id));
+      if (index < 0 && previousId) {
+        index = prev.findIndex(invoice => invoice.id === saved.id);
+        if (index < 0) index = prev.findIndex(invoice => invoice.ma_phieu === saved.ma_phieu);
+      }
+      if (index < 0) return [saved, ...prev];
+      return prev.map((invoice, i) => i === index ? saved : invoice);
+    });
+    return true;
+  };
+
   useEffect(() => {
     void loadAll();
   }, []);
@@ -554,7 +571,7 @@ export function SalesInvoicesPanel({
       showAppToast(editingId ? 'Đã cập nhật phiếu bán hàng.' : 'Đã tạo phiếu bán hàng.');
       setFormOpen(false);
       setEditingId(null);
-      await loadAll();
+      if (!upsertInvoiceLocal(data?.invoice, editingId)) await loadAll();
     } catch (saveError: unknown) {
       setError(showSaveFailure(saveError, 'Không thể lưu phiếu bán hàng.'));
     } finally {
@@ -570,7 +587,12 @@ export function SalesInvoicesPanel({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(readApiErrorMessage(res, data, 'Không thể xóa phiếu bán hàng.'));
       showAppToast(`Đã xóa ${invoice.ma_phieu}.`);
-      await loadAll();
+      if (data?.success !== true) {
+        await loadAll();
+        return;
+      }
+      setError('');
+      setInvoices(prev => prev.filter(row => row.id !== invoice.id));
     } catch (deleteError: unknown) {
       setError(showSaveFailure(deleteError, 'Không thể xóa phiếu bán hàng.'));
     }

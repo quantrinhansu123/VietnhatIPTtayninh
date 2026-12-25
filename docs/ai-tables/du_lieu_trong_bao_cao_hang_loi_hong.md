@@ -17,9 +17,9 @@ Ghi khi bấm **Tính toán** (cùng `khoa_on_dinh`).
 1 dòng = 1 NVL trong `mixingLines` (nhóm `tron` / `con_lai`).
 
 **Ánh xạ đặc biệt (máy cách nhiệt · Bao bì — cùng công thức):**
-- `MX1.54*3000m19m` (NVL màng xi trên BOM) ↔ mã SP rác `RAC MANG` · `MT-HANG RAC` — dòng «Rác màng xi»; không lặp lại ở NVL còn lại.
+- `MX1.54*3000m19m` / `MANG19mic-1.54m` (NVL màng xi trên BOM) ↔ mã rác màng `RAC` · `R-MX` · `RAC MANG` · `MT-HANG RAC` (cả loại `SP lỗi` và `SP rác`) — dòng «Rác màng xi» / cột lỗi hỏng mục 3.2; không lặp lại ở NVL còn lại.
 - **Cột Lỗi hỏng (kg)** chỉ từ tab **Hàng lỗi hỏng** trên Báo cáo sản lượng (`loai_vat_tu` = SP lỗi): ưu tiên Σ `NHUAKM`+`NC`+`RMN`; không có thì Σ trọng lượng mọi dòng SP lỗi (ĐVT kg lấy SL nếu thiếu TL). Không lấy phiếu `bao_cao_hang_hong`.
-- **Cột Tổng rác màng** = Σ trọng lượng phiếu `/danh-sach-bao-cao-san-luong` (`bao_cao_nghiem_thu`) mã **RAC MANG** + **MT-HANG RAC** (SP rác), khớp bộ lọc ngày · ca · máy.
+- **Cột Tổng rác màng** = Σ trọng lượng phiếu `/danh-sach-bao-cao-san-luong` (`bao_cao_nghiem_thu`) mã **RAC** + **R-MX** + **RAC MANG** + **MT-HANG RAC** (`SP lỗi` hoặc `SP rác`), khớp bộ lọc ngày · ca · máy.
 - **Tổng hàng lỗi hỏng** / banner **Báo cáo lỗi hỏng** = **Lỗi hỏng (kg)** + **Tổng rác màng** (TL nhựa + Vật tư khác).
 - Các mã `NHUAKM` / `NC` / `RMN` **không** liệt kê dòng trong «NVL trộn» — chỉ cộng cột tổng.
 - **Chia % / cột Tỉ lệ trộn (%)** = **cùng công thức tab Tồn đầu ca «Tỉ lệ thực tế»**: KL NVL ÷ tổng KL `bao_cao_phoi_tron` × 100 (ngày · ca · máy, `resolveBbMixingShiftStatsForOrderHeader`). Trọng lượng lỗi = `(NHUAKM+NC+RMN) × tỉ lệ TT`. Không dùng ĐM/BOM — mã TT = «-» → lỗi `0`.

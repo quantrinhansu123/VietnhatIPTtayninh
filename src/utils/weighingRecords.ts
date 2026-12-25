@@ -711,6 +711,7 @@ export function isHangHongRacProductCode(code: string, name = '') {
     .replace(/[^A-Z0-9]+/g, '');
   if (
     codeKey === 'RAC' ||
+    codeKey === 'RMX' ||
     codeKey === 'RACMANG' ||
     codeKey === 'MTHANGRAC' ||
     codeKey === 'RACMANGXI' ||

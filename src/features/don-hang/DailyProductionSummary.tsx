@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import { BadgeCheck, Lock, Printer } from 'lucide-react';
 import { formatNumber, parsePercentInput } from '../../utils';
 import { getOrderProductLines, type OrderRow } from '../_shared/orderRecordHelpers';
 import { FilterCombobox, TableDateFilter } from '../../components/shared/table';
+import { formatLockTime, type OrderDayLock } from '../_shared/orderDayLocks';
 
 type ProductInfo = { key: string; code: string; name: string; total: number };
 type DayBlock = {
@@ -40,14 +41,23 @@ const TYPE_OPTIONS = ['Đơn sản xuất', 'Đơn bán', TYPE_ALL];
 export function DailyProductionSummary({
   orders,
   isLoading,
-  defaultOrderType = 'Đơn sản xuất'
+  defaultOrderType = 'Đơn sản xuất',
+  locks,
+  onLockDay,
+  onConfirmDay
 }: {
   orders: OrderRow[];
   isLoading: boolean;
   defaultOrderType?: string;
+  /** Có truyền → hiện nút Chốt và con dấu "Đã chốt" theo ngày giao. */
+  locks?: OrderDayLock[];
+  onLockDay?: (date: string) => Promise<void>;
+  /** Quản đốc xác nhận sau khi đã chốt. */
+  onConfirmDay?: (date: string) => Promise<void>;
 }) {
-  const [dateFrom, setDateFrom] = useState(todayIso);
-  const [dateTo, setDateTo] = useState(todayIso);
+  const [isLocking, setIsLocking] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const [deliveryDate, setDeliveryDate] = useState(todayIso);
   const [orderType, setOrderType] = useState(defaultOrderType);
 
   const { products, sales, days } = useMemo(() => {
@@ -58,10 +68,8 @@ export function DailyProductionSummary({
     for (const order of orders) {
       if (order.status === 'Hủy') continue;
       if (orderType !== TYPE_ALL && order.orderType !== orderType) continue;
-      const date = order.orderDate || order.createdAt.slice(0, 10);
-      if (!date) continue;
-      if (dateFrom && date < dateFrom) continue;
-      if (dateTo && date > dateTo) continue;
+      const date = order.deliveryDate;
+      if (!date || date !== deliveryDate) continue;
 
       const sale = order.staffName && order.staffName !== '-' ? order.staffName : NO_SALE;
       saleSet.add(sale);
@@ -128,7 +136,36 @@ export function DailyProductionSummary({
     );
     const dayList = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
     return { products, sales, days: dayList };
-  }, [orders, dateFrom, dateTo, orderType]);
+  }, [orders, deliveryDate, orderType]);
+
+  const currentLock = locks?.find(lock => lock.date === deliveryDate);
+  const handleConfirm = async () => {
+    if (!onConfirmDay || !currentLock || currentLock.confirmedAt) return;
+    if (!window.confirm(`Quản đốc xác nhận đơn hàng ngày giao ${formatDay(deliveryDate)}? Sau khi xác nhận, các đơn của ngày này không thể sửa.`)) return;
+    setIsLocking(true);
+    setLockError('');
+    try {
+      await onConfirmDay(deliveryDate);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Không thể xác nhận.');
+    } finally {
+      setIsLocking(false);
+    }
+  };
+
+  const handleLock = async () => {
+    if (!onLockDay || currentLock) return;
+    if (!window.confirm(`Chốt đơn hàng ngày giao ${formatDay(deliveryDate)}? Sau khi chốt, các đơn của ngày này không thể xóa và vẫn có thể sửa cho đến khi Quản đốc xác nhận.`)) return;
+    setIsLocking(true);
+    setLockError('');
+    try {
+      await onLockDay(deliveryDate);
+    } catch (err) {
+      setLockError(err instanceof Error ? err.message : 'Không thể chốt ngày.');
+    } finally {
+      setIsLocking(false);
+    }
+  };
 
   const cell = (value: number | undefined) => (value ? formatNumber(value) : '');
   const th =
@@ -142,8 +179,7 @@ export function DailyProductionSummary({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2 print:hidden">
-        <TableDateFilter label="Từ ngày" value={dateFrom} onChange={setDateFrom} />
-        <TableDateFilter label="Đến ngày" value={dateTo} onChange={setDateTo} />
+        <TableDateFilter label="Ngày giao hàng" value={deliveryDate} onChange={value => setDeliveryDate(value || todayIso())} />
         <FilterCombobox
           label="Loại đơn"
           options={TYPE_OPTIONS}
@@ -153,23 +189,69 @@ export function DailyProductionSummary({
           searchable={false}
           matchButtonWidth
         />
+        {onLockDay ? (
+          <button
+            type="button"
+            onClick={() => void handleLock()}
+            disabled={isLocking || isLoading || Boolean(currentLock)}
+            className="ml-auto flex h-9 items-center gap-1.5 rounded-lg bg-[#ef1b2d] px-3 text-xs font-extrabold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Lock className="h-4 w-4" />
+            {currentLock ? 'Đã chốt' : isLocking ? 'Đang chốt...' : 'Chốt'}
+          </button>
+        ) : null}
+        {onConfirmDay && currentLock ? (
+          <button
+            type="button"
+            onClick={() => void handleConfirm()}
+            disabled={isLocking || Boolean(currentLock.confirmedAt)}
+            className="flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <BadgeCheck className="h-4 w-4" />
+            {currentLock.confirmedAt ? 'Quản đốc đã xác nhận' : 'Quản đốc xác nhận'}
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => window.print()}
-          className="ml-auto flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-extrabold text-zinc-700 hover:bg-zinc-50"
+          className={`${onLockDay ? '' : 'ml-auto '}flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-extrabold text-zinc-700 hover:bg-zinc-50`}
         >
           <Printer className="h-4 w-4" />
           In báo cáo
         </button>
       </div>
 
-      <div className="text-base font-black uppercase text-zinc-900">Số lượng hàng đi theo ngày</div>
+      {lockError ? (
+        <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 print:hidden">
+          {lockError}
+        </p>
+      ) : null}
+
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="text-base font-black uppercase text-zinc-900">Số lượng hàng đi theo ngày</div>
+        {currentLock ? (
+          <div className="-rotate-3 rounded-md border-4 border-double border-red-600 px-3 py-1 text-center font-black uppercase leading-tight text-red-600">
+            <div className="text-lg tracking-widest">Đã chốt</div>
+            <div className="text-[11px] normal-case">
+              {currentLock.user} · {formatLockTime(currentLock.lockedAt)}
+            </div>
+          </div>
+        ) : null}
+        {currentLock?.confirmedAt ? (
+          <div className="rotate-2 rounded-md border-4 border-double border-emerald-600 px-3 py-1 text-center font-black uppercase leading-tight text-emerald-600">
+            <div className="text-lg tracking-widest">Đã xác nhận</div>
+            <div className="text-[11px] normal-case">
+              {currentLock.confirmedBy} · {formatLockTime(currentLock.confirmedAt)}
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       {isLoading ? (
         <div className="py-10 text-center text-sm font-semibold text-zinc-500">Đang tải...</div>
       ) : days.length === 0 ? (
         <div className="py-10 text-center text-sm font-semibold text-zinc-500">
-          Không có đơn đặt hàng trong khoảng ngày đã chọn.
+          Không có đơn đặt hàng giao vào ngày đã chọn.
         </div>
       ) : (
         <div className="overflow-auto rounded-lg border border-zinc-300 bg-white">
@@ -256,7 +338,7 @@ export function DailyProductionSummary({
               <tfoot>
                 <tr className="bg-orange-200">
                   <td className={`${td} font-black`} colSpan={3}>
-                    TỔNG {formatDay(dateFrom)} → {formatDay(dateTo)}
+                    TỔNG {formatDay(deliveryDate)}
                   </td>
                   {sales.map(sale => {
                     const total = days.reduce((sum, day) => sum + (day.saleTotals.get(sale) || 0), 0);

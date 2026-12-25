@@ -495,6 +495,13 @@ export const BUSINESS_MENU_ITEMS: MenuCardConfig[] = [
     tab: 'sales-invoices'
   },
   {
+    title: 'Báo cáo đơn hàng',
+    desc: 'Tổng hợp số lượng theo ngày đặt, sale và mã sản phẩm.',
+    icon: BarChart3,
+    icon3d: chartIncreasing3d,
+    tab: 'business-order-summary'
+  },
+  {
     title: 'Báo cáo kinh doanh',
     desc: 'Báo cáo tổng hợp kinh doanh.',
     icon: BarChart3,
@@ -1046,6 +1053,7 @@ export const PRIMARY_NAV_GROUPS: {
       { label: 'Đơn đặt hàng', tab: 'orders' },
       { label: 'Lệnh giao / xuất hàng', tab: 'shipping-orders' },
       { label: 'Phiếu bán hàng', tab: 'sales-invoices' },
+      { label: 'Báo cáo đơn hàng', tab: 'business-order-summary' },
       { label: 'Báo cáo kinh doanh', tab: 'business', disabled: true }
     ]
   },
@@ -1183,6 +1191,7 @@ export const TAB_TITLE_MAP: Record<string, { group: string; sub: string }> = {
   'orders-detail': { group: 'Kinh doanh', sub: 'Chi tiết đơn hàng' },
   'customers': { group: 'Kinh doanh', sub: 'Khách hàng' },
   'shipping-orders': { group: 'Kinh doanh', sub: 'Lệnh giao / xuất hàng' },
+  'business-order-summary': { group: 'Kinh doanh', sub: 'Báo cáo đơn hàng' },
   'order-summary': { group: 'Quản Đốc', sub: 'Tổng hợp đơn hàng' },
   'sales-invoices': { group: 'Kinh doanh', sub: 'Phiếu bán hàng' },
   'production-orders': { group: 'Quản Đốc', sub: 'Lệnh sản xuất' },

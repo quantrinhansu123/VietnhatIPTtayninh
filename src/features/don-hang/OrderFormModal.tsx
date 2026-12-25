@@ -64,6 +64,19 @@ export function OrderFormModal({
   const [isLoadingLookups, setIsLoadingLookups] = useState(false);
   const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
   const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  // Nhiều KH có thể trùng tên khác mã → nhớ KH vừa chọn để ô hiển thị đúng mã.
+  const [pickedCustomer, setPickedCustomer] = useState<CustomerOption | null>(null);
+  // Khóa duy nhất (mã + tên) để 2 KH trùng tên không bị lẫn; đơn vẫn chỉ lưu tên.
+  const customerKey = (c: CustomerOption) => `${c.code}||${c.name}`;
+  const customerSelectValue = (() => {
+    const name = orderForm.customer;
+    if (!name) return "";
+    const match =
+      pickedCustomer && pickedCustomer.name === name
+        ? pickedCustomer
+        : customerOptions.find(o => o.name === name);
+    return match ? customerKey(match) : name;
+  })();
   const [productOptions, setProductOptions] = useState<OrderProductOption[]>([]);
 
   useEffect(() => {
@@ -338,13 +351,17 @@ export function OrderFormModal({
               <span className="text-xs font-black uppercase tracking-wider text-zinc-500">
                 Khách hàng{orderForm.orderType === 'Đơn sản xuất' ? '' : ' *'}
               </span>
-              <SimpleSelect
-                value={orderForm.customer}
-                onChange={customer => setOrderForm(prev => ({ ...prev, customer }))}
+              <SearchableSelect
+                value={customerSelectValue}
+                onChange={key => {
+                  const picked = customerOptions.find(o => customerKey(o) === key);
+                  setPickedCustomer(picked ?? null);
+                  setOrderForm(prev => ({ ...prev, customer: picked ? picked.name : key }));
+                }}
                 options={customerOptions}
                 placeholder="Gõ mã hoặc tên khách hàng"
                 isLoading={isLoadingLookups}
-                getValue={item => (item as CustomerOption).name}
+                getValue={item => customerKey(item as CustomerOption)}
                 getLabel={item => {
                   const customer = item as CustomerOption;
                   return customer.code ? `${customer.code} · ${customer.name}` : customer.name;

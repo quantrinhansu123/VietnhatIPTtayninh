@@ -1,4 +1,4 @@
-import vietNhatLogoUrl from '../../assets/logovietnhat_1.png';
+import vietNhatLogoUrl from '../../assets/logovietnhat_1.webp';
 
 /** Tên công ty hiện trên mọi tờ in / mẫu báo cáo */
 export const PRINT_COMPANY_NAME = 'CÔNG TY VIỆT NHẬT – HCM';

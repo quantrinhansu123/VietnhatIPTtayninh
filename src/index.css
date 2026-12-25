@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@1,700;1,800;1,900&subset=vietnamese&display=swap');
 @import "tailwindcss";
 
 @theme {
@@ -725,11 +723,12 @@ input[type="number"] {
 }
 
 /* Scrollbar ẩn mặc định, chỉ hiện khi hover vào vùng cuộn */
+/* Giữ độ rộng thanh cuộn cố định (chỉ đổi màu) — bật/tắt width khi hover làm bảng giật/chập khi mở menu 3 chấm. */
 .hover-scrollbar {
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 .hover-scrollbar:hover {
-  scrollbar-width: thin;
   scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
 }
 .hover-scrollbar::-webkit-scrollbar {

@@ -23,7 +23,7 @@ import {
   StatusBadge,
   RowActionsMenu
 } from '../../components/shared/table';
-import { Loader2, Save, FlaskConical, Download, Upload, Plus, Eye, Pencil, Trash2, QrCode, X, Warehouse, ClipboardList, RefreshCw, Calculator } from 'lucide-react';
+import { Loader2, Save, FlaskConical, Download, Upload, Plus, Eye, Pencil, Trash2, QrCode, X, Warehouse, ClipboardList, RefreshCw, Calculator, Scissors } from 'lucide-react';
 import { productFieldClass } from './productFieldClass';
 import type { ProductRow, ProductNplItem, ProductNplSubstitute, MaterialOption, ProductNplAmountType } from './types';
 import { downloadBulkProductNplComponentsTemplate, downloadProductNplComponentsTemplate, parseThanhPhanLongFormatExcel, parseBulkProductNplComponentsExcel, parseImportSpExcelRows } from '../../utils/productNplComponentsExcel';
@@ -3284,6 +3284,30 @@ export function emptyProductForm(): ProductFormState {
   };
 }
 
+/** Tiền tố mã hàng cắt lẻ. */
+export const CUT_PIECE_CODE_PREFIX = 'GC_';
+
+export function withCutPieceCodePrefix(code: string) {
+  const trimmed = String(code || '').trim();
+  if (!trimmed) return CUT_PIECE_CODE_PREFIX;
+  if (trimmed.toUpperCase().startsWith(CUT_PIECE_CODE_PREFIX)) return trimmed;
+  return `${CUT_PIECE_CODE_PREFIX}${trimmed}`;
+}
+
+/** Copy thông số SP gốc → form hàng cắt lẻ (mã GC_…, tồn kho về trống). */
+export function buildCutPieceProductForm(source: ProductRow): ProductFormState {
+  const form = productToForm(source);
+  return {
+    ...form,
+    code: withCutPieceCodePrefix(form.code),
+    openingStock: '',
+    inbound: '',
+    outbound: '',
+    stock: '',
+    minStock: form.minStock
+  };
+}
+
 export function productFormToPayload(form: ProductFormState) {
   return {
     code: form.code.trim(),
@@ -3322,6 +3346,9 @@ function withCurrentSelectOption(options: string[], current: string) {
 function ProductEditModal({
   mode,
   product,
+  seedForm = null,
+  title,
+  subtitle,
   warehouseOptions,
   natureOptions = [],
   groupOptions = [],
@@ -3334,6 +3361,9 @@ function ProductEditModal({
 }: {
   mode: 'add' | 'edit';
   product: ProductRow | null;
+  seedForm?: ProductFormState | null;
+  title?: string;
+  subtitle?: string;
   warehouseOptions: string[];
   natureOptions?: string[];
   groupOptions?: string[];
@@ -3344,13 +3374,17 @@ function ProductEditModal({
   onClose: () => void;
   onSave: (form: ProductFormState) => Promise<void>;
 }) {
-  const [form, setForm] = useState<ProductFormState>(() =>
-    mode === 'edit' && product ? productToForm(product) : { ...emptyProductForm(), warehouse: defaultWarehouse || '' }
-  );
+  const resolveInitialForm = () => {
+    if (seedForm) return { ...seedForm };
+    if (mode === 'edit' && product) return productToForm(product);
+    return { ...emptyProductForm(), warehouse: defaultWarehouse || '' };
+  };
+
+  const [form, setForm] = useState<ProductFormState>(resolveInitialForm);
 
   useEffect(() => {
-    setForm(mode === 'edit' && product ? productToForm(product) : { ...emptyProductForm(), warehouse: defaultWarehouse || '' });
-  }, [defaultWarehouse, mode, product?.id]);
+    setForm(resolveInitialForm());
+  }, [defaultWarehouse, mode, product?.id, seedForm?.code]);
 
   const natureSelectOptions = useMemo(
     () => withCurrentSelectOption(natureOptions, form.nature),
@@ -3423,10 +3457,12 @@ function ProductEditModal({
         <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
           <div>
             <h3 className="text-sm font-black uppercase tracking-wider text-zinc-950">
-              {mode === 'add' ? 'Thêm sản phẩm mới' : 'Sửa sản phẩm'}
+              {title || (mode === 'add' ? 'Thêm sản phẩm mới' : 'Sửa sản phẩm')}
             </h3>
-            {mode !== 'add' && (
-              <p className="mt-0.5 text-xs font-semibold text-zinc-500">{product?.code || '-'}</p>
+            {(subtitle || (mode !== 'add' && product?.code)) && (
+              <p className="mt-0.5 text-xs font-semibold text-zinc-500">
+                {subtitle || product?.code || '-'}
+              </p>
             )}
           </div>
           <BackButton onClick={onClose} />
@@ -3537,6 +3573,11 @@ export function ProductsPanel({
   const [isSavingProductNpl, setIsSavingProductNpl] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductRow | null>(null);
   const [productFormMode, setProductFormMode] = useState<'add' | 'edit' | null>(null);
+  const [productFormSeed, setProductFormSeed] = useState<ProductFormState | null>(null);
+  const [cutPieceNplItems, setCutPieceNplItems] = useState<ProductNplItem[]>([]);
+  const [isCutPiecePickerOpen, setIsCutPiecePickerOpen] = useState(false);
+  const [cutPieceSourceId, setCutPieceSourceId] = useState('');
+  const [cutPiecePickerError, setCutPiecePickerError] = useState('');
   const [isSavingProduct, setIsSavingProduct] = useState(false);
   const [productFormError, setProductFormError] = useState('');
   const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
@@ -3623,6 +3664,25 @@ export function ProductsPanel({
     }
   };
 
+  const upsertProductLocal = (raw: unknown, previous?: ProductRow) => {
+    if (!raw || typeof raw !== 'object' || !('id' in raw) ||
+        (typeof raw.id !== 'string' && typeof raw.id !== 'number') || !String(raw.id).trim()) {
+      return false;
+    }
+    const [saved] = normalizeProducts({ products: [raw] });
+    if (!saved) return false;
+    setProducts(prev => {
+      let index = prev.findIndex(product => product.id === (previous?.id ?? saved.id));
+      if (index < 0 && previous) {
+        index = prev.findIndex(product => product.id === saved.id || (!!saved.code && product.code === saved.code));
+      }
+      if (index < 0) return [saved, ...prev];
+      return prev.map((product, i) => i === index ? saved : product);
+    });
+    setViewingProduct(prev => prev && previous && prev.id === previous.id ? saved : prev);
+    return true;
+  };
+
   useEffect(() => {
     loadProducts();
   }, []);
@@ -3663,6 +3723,8 @@ export function ProductsPanel({
     setProductError('');
     setProductFormError('');
     setEditingProduct(null);
+    setProductFormSeed(null);
+    setCutPieceNplItems([]);
     setProductFormMode(null);
     setViewingProduct(product);
     setProductViewTab(tab);
@@ -3678,6 +3740,49 @@ export function ProductsPanel({
     setProductFormError('');
     setViewingProduct(null);
     setEditingProduct(null);
+    setProductFormSeed(null);
+    setCutPieceNplItems([]);
+    setProductFormMode('add');
+  };
+
+  const openCutPiecePicker = () => {
+    if (!canCreate) return;
+    setCutPiecePickerError('');
+    setCutPieceSourceId('');
+    setIsCutPiecePickerOpen(true);
+  };
+
+  const confirmCutPieceSource = () => {
+    const source = products.find(product => product.id === cutPieceSourceId);
+    if (!source) {
+      setCutPiecePickerError('Vui lòng chọn sản phẩm gốc.');
+      return;
+    }
+    if (!String(source.code || '').trim()) {
+      setCutPiecePickerError('Sản phẩm gốc chưa có mã SP.');
+      return;
+    }
+    const seed = buildCutPieceProductForm(source);
+    const duplicate = products.some(
+      product =>
+        normalizeProductCodeKey(product.code) === normalizeProductCodeKey(seed.code) &&
+        product.id !== source.id
+    );
+    if (duplicate) {
+      setCutPiecePickerError(`Mã ${seed.code} đã tồn tại trong danh mục.`);
+      return;
+    }
+    setProductActionMessage('');
+    setProductError('');
+    setProductFormError('');
+    setViewingProduct(null);
+    setEditingProduct(null);
+    setProductFormSeed(seed);
+    setCutPieceNplItems(
+      Array.isArray(source.nplItems) ? source.nplItems.map(item => ({ ...item })) : []
+    );
+    setIsCutPiecePickerOpen(false);
+    setCutPieceSourceId('');
     setProductFormMode('add');
   };
 
@@ -3688,12 +3793,16 @@ export function ProductsPanel({
     setProductFormError('');
     setViewingProduct(null);
     setEditingProduct(product);
+    setProductFormSeed(null);
+    setCutPieceNplItems([]);
     setProductFormMode('edit');
   };
 
   const closeProductForm = () => {
     setProductFormMode(null);
     setEditingProduct(null);
+    setProductFormSeed(null);
+    setCutPieceNplItems([]);
     setProductFormError('');
   };
 
@@ -3709,6 +3818,7 @@ export function ProductsPanel({
 
     setIsSavingProduct(true);
     setProductFormError('');
+    const nplToCopy = cutPieceNplItems;
 
     try {
       const res = await fetch('/api/san-pham', {
@@ -3722,9 +3832,27 @@ export function ProductsPanel({
         throw new Error(data.error || 'Không thể thêm sản phẩm.');
       }
 
+      const createdId = String(data?.product?.id ?? '').trim();
+      let copiedNpl = false;
+      if (createdId && nplToCopy.length > 0) {
+        try {
+          await saveProductNplItems(createdId, nplToCopy);
+          copiedNpl = true;
+        } catch {
+          // Lỗi thành phần đã hiện ở panel; vẫn giữ SP vừa tạo.
+        }
+      }
+
       closeProductForm();
-      setProductActionMessage('Đã thêm sản phẩm mới. Hãy lập phiếu nhập kho thành phẩm để sinh serial và mã QR.');
-      await loadProducts();
+      setProductActionMessage(
+        copiedNpl
+          ? `Đã thêm hàng cắt lẻ ${form.code.trim() || '(không mã)'} (copy thông số + thành phần từ SP gốc).`
+          : productFormSeed
+            ? `Đã thêm hàng cắt lẻ ${form.code.trim() || '(không mã)'}.`
+            : 'Đã thêm sản phẩm mới. Hãy lập phiếu nhập kho thành phẩm để sinh serial và mã QR.'
+      );
+      // saveProductNplItems đã reload danh sách khi copy thành phần.
+      if (!copiedNpl && !upsertProductLocal(data?.product)) await loadProducts();
     } catch (error: any) {
       setProductFormError(error.message || 'Không thể thêm sản phẩm.');
     } finally {
@@ -3760,7 +3888,7 @@ export function ProductsPanel({
 
       closeProductForm();
       setProductActionMessage('Đã cập nhật sản phẩm.');
-      await loadProducts();
+      if (!upsertProductLocal(data?.product, editingProduct)) await loadProducts();
     } catch (error: any) {
       setProductFormError(error.message || 'Không thể cập nhật sản phẩm.');
     } finally {
@@ -3799,7 +3927,12 @@ export function ProductsPanel({
         return next;
       });
       setProductActionMessage('Đã xóa sản phẩm.');
-      await loadProducts();
+      if (Array.isArray(data?.ids) && data.ids.length > 0 && data.deleted === data.ids.length) {
+        const deletedIds = new Set(data.ids);
+        setProducts(prev => prev.filter(row => row.id !== product.id && !deletedIds.has(row.id)));
+      } else {
+        await loadProducts();
+      }
     } catch (error: any) {
       setProductError(error.message || 'Không thể xóa sản phẩm.');
     } finally {
@@ -4199,10 +4332,10 @@ export function ProductsPanel({
   const productUnits = useMemo(
     () =>
       Array.from(
-        new Set(
+        new Set<string>(
           displayProducts
             .map(product => String(product.unit || '').trim())
-            .filter(unit => unit && unit !== '-')
+            .filter((unit): unit is string => Boolean(unit && unit !== '-'))
         )
       ).sort((a, b) => a.localeCompare(b, 'vi')),
     [displayProducts]
@@ -4640,14 +4773,26 @@ export function ProductsPanel({
                 onChange={event => void handleImportProductCatalog(event.target.files?.[0])}
               />
               {canCreate ? (
-                <button
-                  type="button"
-                  onClick={openProductCreate}
-                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#ef1b2d] px-3 text-xs font-extrabold text-white transition hover:bg-[#b30d1c]"
-                >
-                  <Plus className="h-4 w-4" />
-                  Thêm mới
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={openCutPiecePicker}
+                    disabled={isLoadingProducts || products.length === 0}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    title="Chọn SP có sẵn → copy thông số, mã SP thêm tiền tố GC_"
+                  >
+                    <Scissors className="h-4 w-4" />
+                    Thêm hàng cắt lẻ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openProductCreate}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#ef1b2d] px-3 text-xs font-extrabold text-white transition hover:bg-[#b30d1c]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Thêm mới
+                  </button>
+                </>
               ) : null}
             </div>
           </div>
@@ -4744,14 +4889,26 @@ export function ProductsPanel({
                 onChange={event => void handleImportProductCatalog(event.target.files?.[0])}
               />
               {canCreate ? (
-                <button
-                  type="button"
-                  onClick={openProductCreate}
-                  className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#ef1b2d] px-3 text-xs font-extrabold text-white transition hover:bg-[#b30d1c]"
-                >
-                  <Plus className="h-4 w-4" />
-                  Thêm mới
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={openCutPiecePicker}
+                    disabled={isLoadingProducts || products.length === 0}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-extrabold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
+                    title="Chọn SP có sẵn → copy thông số, mã SP thêm tiền tố GC_"
+                  >
+                    <Scissors className="h-4 w-4" />
+                    Thêm hàng cắt lẻ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openProductCreate}
+                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#ef1b2d] px-3 text-xs font-extrabold text-white transition hover:bg-[#b30d1c]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Thêm mới
+                  </button>
+                </>
               ) : null}
             </div>
 
@@ -5049,6 +5206,13 @@ export function ProductsPanel({
         <ProductEditModal
           mode={productFormMode}
           product={editingProduct}
+          seedForm={productFormMode === 'add' ? productFormSeed : null}
+          title={productFormSeed ? 'Thêm hàng cắt lẻ' : undefined}
+          subtitle={
+            productFormSeed
+              ? `Copy từ ${String(productFormSeed.code || '').replace(/^GC_/i, '') || 'SP gốc'} → mã ${productFormSeed.code}`
+              : undefined
+          }
           warehouseOptions={warehouseOptions}
           natureOptions={productNatures}
           groupOptions={productFormGroupOptions}
@@ -5060,6 +5224,100 @@ export function ProductsPanel({
           onSave={productFormMode === 'add' ? handleCreateProduct : handleSaveProduct}
         />
       )}
+
+      {isCutPiecePickerOpen && typeof document !== 'undefined'
+        ? createPortal(
+            <div className="fixed inset-0 z-[90] flex items-end justify-center bg-zinc-950/45 p-0 sm:items-center sm:p-4">
+              <button
+                type="button"
+                className="absolute inset-0 cursor-default"
+                aria-label="Đóng"
+                onClick={() => setIsCutPiecePickerOpen(false)}
+              />
+              <div className="relative z-10 w-full max-w-lg overflow-hidden rounded-t-2xl border border-zinc-200 bg-white shadow-2xl sm:rounded-2xl">
+                <div className="flex items-start justify-between gap-3 border-b border-zinc-200 bg-gradient-to-r from-amber-50 to-white px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-black uppercase tracking-[0.14em] text-amber-800">Hàng cắt lẻ</p>
+                    <h3 className="mt-0.5 text-base font-black text-zinc-900">Chọn sản phẩm gốc</h3>
+                    <p className="mt-1 text-[11px] font-semibold text-zinc-500">
+                      Copy nguyên thông số; mã SP mới thêm tiền tố <span className="font-mono font-black">GC_</span>.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsCutPiecePickerOpen(false)}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-600 hover:border-zinc-950"
+                    aria-label="Đóng"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="space-y-3 p-4">
+                  {cutPiecePickerError ? (
+                    <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                      {cutPiecePickerError}
+                    </p>
+                  ) : null}
+                  <label className="block space-y-1.5">
+                    <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Sản phẩm *</span>
+                    <SearchableSelect
+                      value={cutPieceSourceId}
+                      onChange={value => {
+                        setCutPieceSourceId(value);
+                        setCutPiecePickerError('');
+                      }}
+                      options={products.filter(
+                        product => product.id && product.code && product.code !== '-' && !product.inventoryBalanceOnly
+                      )}
+                      placeholder="Chọn mã / tên SP..."
+                      searchPlaceholder="Tìm mã SP, tên SP..."
+                      getValue={item => String((item as ProductRow).id)}
+                      getLabel={item => {
+                        const row = item as ProductRow;
+                        return `${row.code}${row.name && row.name !== '-' ? ` — ${row.name}` : ''}`;
+                      }}
+                      getSearchText={item => {
+                        const row = item as ProductRow;
+                        return `${row.code} ${row.name} ${row.amisCode} ${row.newCode}`;
+                      }}
+                      inputClassName={productFieldClass}
+                      allowEmpty={false}
+                      maxResults={80}
+                    />
+                  </label>
+                  {cutPieceSourceId ? (
+                    <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                      Mã mới:{' '}
+                      <span className="font-mono font-black">
+                        {withCutPieceCodePrefix(
+                          products.find(product => product.id === cutPieceSourceId)?.code || ''
+                        )}
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex items-center justify-end gap-2 border-t border-zinc-200 bg-zinc-50 px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsCutPiecePickerOpen(false)}
+                    className="h-10 rounded-lg border border-zinc-200 bg-white px-4 text-xs font-extrabold text-zinc-700 hover:bg-zinc-50"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={confirmCutPieceSource}
+                    className="flex h-10 items-center gap-1.5 rounded-lg bg-[#ef1b2d] px-4 text-xs font-extrabold text-white transition hover:bg-[#b30d1c]"
+                  >
+                    <Scissors className="h-4 w-4" />
+                    Tiếp tục
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
 
       {isWarehouseReassignOpen
         ? createPortal(

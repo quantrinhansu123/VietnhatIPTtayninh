@@ -22,6 +22,7 @@ export interface OrderRow {
   quantity: string;
   note: string;
   orderDate: string;
+  deliveryDate?: string;
   createdAt: string;
   /** Ngày giao hàng (YYYY-MM-DD), rỗng nếu chưa nhập. */
   deliveryDate?: string;

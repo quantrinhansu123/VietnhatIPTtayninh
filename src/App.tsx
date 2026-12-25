@@ -1743,7 +1743,7 @@ export default function App() {
                 <CustomersPanel onBack={() => goBack('business')} />
               </motion.div>
             ) : activeTab === 'business-order-summary' ? (
-              <OrderSummaryPanel title="Báo cáo đơn hàng" onBack={() => goBack('business')} />
+              <OrderSummaryPanel title="Báo cáo đơn hàng" currentUser={authUser} onBack={() => goBack('business')} />
             ) : activeTab === 'shipping-orders' ? (
               <motion.div
                 key="shipping-orders"

@@ -20617,7 +20617,29 @@ export function createApp() {
           error: error.message || 'Không đọc được bảng tra_kho_nvl. Hãy chạy supabase-tra-kho-nvl.sql.'
         });
       }
-      const records = Array.isArray(data) ? data : [];
+      let records: any[] = Array.isArray(data) ? data : [];
+      if (String(req.query.lines || '') === '1') {
+        const byPhieu = new Map<string, any[]>();
+        const codes = records.map(row => row.ma_phieu);
+        for (let i = 0; i < codes.length; i += 100) {
+          for (let offset = 0; ; offset += 1000) {
+            const { data: rows, error: lineError } = await supabase
+              .from(SUPABASE_TRA_KHO_NVL_DONG_TABLE)
+              .select('id, ma_phieu, ma_npl, so_luong')
+              .in('ma_phieu', codes.slice(i, i + 100))
+              .order('id')
+              .range(offset, offset + 999);
+            if (lineError) return res.status(500).json({ error: lineError.message });
+            for (const row of rows || []) {
+              const list = byPhieu.get(row.ma_phieu);
+              if (list) list.push(row);
+              else byPhieu.set(row.ma_phieu, [row]);
+            }
+            if (!rows || rows.length < 1000) break;
+          }
+        }
+        records = records.map(row => ({ ...row, lines: byPhieu.get(row.ma_phieu) || [] }));
+      }
       return res.json({ records, total: records.length, table: SUPABASE_TRA_KHO_NVL_TABLE });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi tải phiếu trả kho NVL.' });

@@ -7,6 +7,8 @@ import { waitForPrintImagesReady, enablePortraitPrintPage, disablePortraitPrintP
 import {
   buildMachineNvlReportGroups,
   computeMachineNvlDauCaDiscrepancy,
+  fetchMachineNvlTraKho,
+  type MachineNvlTraKho,
   MACHINE_NVL_MATERIAL_TYPE_OPTIONS,
   normalizeMachineNvlReports,
   splitMachineNvlLinesByMaterialGroup,
@@ -746,6 +748,7 @@ export default function MachineNvlReportListView({
   const [dauCaReports, setDauCaReports] = useState<MachineNvlSavedReport[]>([]);
   const [cuoiCaReports, setCuoiCaReports] = useState<MachineNvlSavedReport[]>([]);
   const [shiftSettings, setShiftSettings] = useState<ShiftSetting[]>([]);
+  const [traKho, setTraKho] = useState<MachineNvlTraKho[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -809,11 +812,11 @@ export default function MachineNvlReportListView({
     const map = new Map<string, MachineNvlDiscrepancy>();
     filteredDauCaReports.forEach(report => {
       if (!report.id) return;
-      const discrepancy = computeMachineNvlDauCaDiscrepancy(report, cuoiCaReports);
+      const discrepancy = computeMachineNvlDauCaDiscrepancy(report, cuoiCaReports, traKho);
       if (discrepancy && discrepancy.diffs.length > 0) map.set(report.id, discrepancy);
     });
     return map;
-  }, [filteredDauCaReports, cuoiCaReports]);
+  }, [filteredDauCaReports, cuoiCaReports, traKho]);
 
   const machineOptions = useMemo(() => {
     const map = new Map<string, string>();
@@ -831,6 +834,7 @@ export default function MachineNvlReportListView({
     if (tuNgay) params.set('tu_ngay', tuNgay);
     if (denNgay) params.set('den_ngay', denNgay);
 
+    const traKhoPromise = fetchMachineNvlTraKho(tuNgay, denNgay);
     const [dauCaRes, cuoiCaRes] = await Promise.all([
       fetch(`/api/bao-cao-may-nvl-ton?${params.toString()}&loai_bao_cao=dau_ca`),
       fetch(`/api/bao-cao-may-nvl-ton?${params.toString()}&loai_bao_cao=cuoi_ca`)
@@ -850,6 +854,7 @@ export default function MachineNvlReportListView({
 
     setDauCaReports(normalizeMachineNvlReports(dauCaData));
     setCuoiCaReports(normalizeMachineNvlReports(cuoiCaData));
+    setTraKho(await traKhoPromise);
   };
 
   useEffect(() => {

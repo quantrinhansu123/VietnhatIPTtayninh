@@ -14,6 +14,9 @@ import {
 } from '../../components/MachineNvlPrintSheet';
 import {
   buildPreviousShiftQuantityMap,
+  fetchMachineNvlTraKho,
+  subtractTraKhoFromCuoiCa,
+  type MachineNvlTraKho,
   findDuplicateMachineNvlTonReport,
   findLatestPreviousCuoiCaReport,
   formatMachineNvlDuplicateSaveMessage,
@@ -708,20 +711,24 @@ export function MachineNvlReportPanel({
 
   const machineNvlStaffText = selectedStaffNames.join(', ');
   const canPickPreviousCuoiCa = Boolean(isDauCaTab && date && shift && machineRef.trim());
-  const previousCuoiCaReport = useMemo(
-    () =>
-      canPickPreviousCuoiCa
-        ? findLatestPreviousCuoiCaReport(
-            cuoiCaReports,
-            selectedMachine?.code || machineRef.trim(),
-            selectedMachine?.name || machineRef.trim(),
-            machineRef,
-            date,
-            shift
-          )
-        : null,
-    [canPickPreviousCuoiCa, cuoiCaReports, selectedMachine, machineRef, date, shift]
-  );
+  const [traKho, setTraKho] = useState<MachineNvlTraKho[]>([]);
+  // Tải lại khi đổi ca/máy hoặc mở hộp chọn để thấy phiếu trả kho vừa chốt.
+  useEffect(() => {
+    if (!isDauCaTab) return;
+    void fetchMachineNvlTraKho().then(setTraKho);
+  }, [isDauCaTab, date, shift, machineRef, autofillPickerKind]);
+  const previousCuoiCaReport = useMemo(() => {
+    if (!canPickPreviousCuoiCa) return null;
+    const latest = findLatestPreviousCuoiCaReport(
+      cuoiCaReports,
+      selectedMachine?.code || machineRef.trim(),
+      selectedMachine?.name || machineRef.trim(),
+      machineRef,
+      date,
+      shift
+    );
+    return latest ? subtractTraKhoFromCuoiCa(latest, traKho) : null;
+  }, [canPickPreviousCuoiCa, cuoiCaReports, traKho, selectedMachine, machineRef, date, shift]);
   const previousDauCaReport = useMemo(() => {
     if (isDauCaTab) return null;
     if (!date || !shift) return null;
@@ -797,7 +804,7 @@ export function MachineNvlReportPanel({
 
     const nextLines = mergeMachineNvlAutofillLines(
       defaultLines.length > 0 ? defaultLines : lines,
-      selected.lines.map(savedCuoiCaLineToDauCaFormLine)
+      subtractTraKhoFromCuoiCa(selected, traKho).lines.map(savedCuoiCaLineToDauCaFormLine)
     );
     setLines(nextLines);
     setNote(prev => {

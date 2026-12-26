@@ -10175,6 +10175,37 @@ export function createApp() {
     }
   });
 
+  const nextMngcProductCode = async () => {
+    if (!supabase) throw new Error('Supabase chưa được cấu hình.');
+    const pageSize = 500;
+    let max = 0n;
+    for (let offset = 0; ; offset += pageSize) {
+      const { data, error } = await supabase.from(SUPABASE_PRODUCTS_TABLE)
+        .select('ma_sp')
+        .ilike('ma_sp', 'MNGC%')
+        .order('ma_sp')
+        .range(offset, offset + pageSize - 1);
+      if (error) throw new Error(error.message);
+      for (const row of data ?? []) {
+        const match = /^MNGC_(\d+)$/i.exec(String(row.ma_sp ?? ''));
+        if (match) {
+          const number = BigInt(match[1]);
+          if (number > max) max = number;
+        }
+      }
+      if (!data?.length || data.length < pageSize) return `MNGC_${max + 1n}`;
+    }
+  };
+
+  app.get('/api/san-pham/ma-mngc-tiep-theo', async (_req, res) => {
+    try {
+      const code = await nextMngcProductCode();
+      return res.set('Cache-Control', 'no-store').json({ code });
+    } catch (error) {
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Không thể sinh mã SP.' });
+    }
+  });
+
   app.post('/api/san-pham', async (req, res) => {
     if (!supabase) {
       return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
@@ -10186,18 +10217,21 @@ export function createApp() {
         return res.status(400).json({ error: parsedProduct.error });
       }
 
-      const { data, error } = await supabase
-        .from(SUPABASE_PRODUCTS_TABLE)
-        .insert(parsedProduct.record)
-        .select('*')
-        .single();
+      const autoCode = req.body?.autoMngcCode === true;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (autoCode) parsedProduct.record.ma_sp = await nextMngcProductCode();
+        const { data, error } = await supabase
+          .from(SUPABASE_PRODUCTS_TABLE)
+          .insert(parsedProduct.record)
+          .select('*')
+          .single();
 
-      if (error) {
+        if (!error) return res.status(201).json({ success: true, product: data });
+        if (autoCode && error.code === '23505' && /\bma_sp\b|san_pham_ma_sp_key/i.test(`${error.message} ${error.details}`)) continue;
         console.error('Supabase san_pham insert error:', error);
         return res.status(500).json({ error: productWriteErrorMessage(error) });
       }
-
-      return res.status(201).json({ success: true, product: data });
+      return res.status(409).json({ error: 'Mã SP vừa được sử dụng. Vui lòng lưu lại.' });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi tạo sản phẩm.' });
     }

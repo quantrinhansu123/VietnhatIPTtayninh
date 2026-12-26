@@ -12,6 +12,7 @@
 |--------|------|------|
 | GET | `/api/san-pham` | 3507 |
 | POST | `/api/san-pham` | 3564 |
+| GET | `/api/san-pham/ma-mngc-tiep-theo` | Mã dự kiến cho nút Thêm SP mới ở Lệnh sản xuất. Khi lưu với `autoMngcCode`, API cấp `MNGC_` + STT lớn nhất hiện có cộng 1. |
 | GET | `/api/san-pham/:id/ma-chi-tiet` | danh sách mã QR/serial đã lưu |
 | GET | `/api/san-pham/:id/phieu-kho?loai=nhap\|xuat` | nhật ký nhập/xuất từ `nhap_kho`/`xuat_kho` theo mã SP |
 | PATCH | `/api/san-pham` | bulk đổi `ten_kho` theo `ids` (ưu tiên bộ lọc UI) hoặc theo `nhom_vthh` |

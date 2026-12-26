@@ -46,7 +46,7 @@ import {
 } from '../ke-hoach-san-xuat';
 import { normalizeOrders } from '../don-hang';
 import { OrderFormModal } from '../don-hang/OrderFormModal';
-import { normalizeProducts } from '../san-pham';
+import { CreateProductModal, normalizeProducts } from '../san-pham';
 import { normalizeProductCodeKey, type ProductRow } from '../san-pham/types';
 import { normalizeMachines, type MachineRow } from '../danh-sach-may';
 import type { OrderRow } from '../_shared/orderRecordHelpers';
@@ -634,6 +634,7 @@ export function ProductionOrdersPanel({
 }) {
   const tabAccess = useTabAccess('production-orders');
   const canCreate = canCreateOverride ?? tabAccess.canCreate;
+  const { canCreate: canCreateProduct } = useTabAccess('products');
   const canEdit = canEditOverride ?? tabAccess.canEdit;
   const canDelete = canDeleteOverride ?? tabAccess.canDelete;
   const [rows, setRows] = useState<ProductionOrderRow[]>([]);
@@ -650,6 +651,7 @@ export function ProductionOrdersPanel({
   const [editingRow, setEditingRow] = useState<ProductionOrderRow | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
+  const [showCreateProductModal, setShowCreateProductModal] = useState(false);
   const [seedOrderForAdd, setSeedOrderForAdd] = useState<OrderRow | null>(null);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [catalogProducts, setCatalogProducts] = useState<ProductRow[]>([]);
@@ -1107,6 +1109,16 @@ export function ProductionOrdersPanel({
                     <Plus className="h-4 w-4" />
                     Thêm đơn hàng
                   </button>
+                  {canCreateProduct && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateProductModal(true)}
+                      className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 text-xs font-extrabold text-emerald-800 transition hover:bg-emerald-100 sm:w-auto"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Thêm SP mới
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1268,6 +1280,18 @@ export function ProductionOrdersPanel({
           setShowAddForm(true);
         }}
       />
+
+      {canCreate && canCreateProduct && showCreateProductModal && (
+        <CreateProductModal
+          catalog={catalogProducts}
+          onClose={() => setShowCreateProductModal(false)}
+          onCreated={product => {
+            if (product) setCatalogProducts(prev => [product, ...prev.filter(item => item.id !== product.id)]);
+            setShowCreateProductModal(false);
+            setActionMessage(product?.code ? `Đã thêm sản phẩm ${product.code}.` : 'Đã thêm sản phẩm mới.');
+          }}
+        />
+      )}
 
       <ProductionOrderViewModal row={viewingRow} onClose={() => setViewingRow(null)} />
 

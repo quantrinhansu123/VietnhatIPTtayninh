@@ -3347,6 +3347,9 @@ function ProductEditModal({
   mode,
   product,
   seedForm = null,
+  generatedCode,
+  fixedNature,
+  hideStockAndOrigin = false,
   title,
   subtitle,
   warehouseOptions,
@@ -3362,6 +3365,9 @@ function ProductEditModal({
   mode: 'add' | 'edit';
   product: ProductRow | null;
   seedForm?: ProductFormState | null;
+  generatedCode?: string;
+  fixedNature?: string;
+  hideStockAndOrigin?: boolean;
   title?: string;
   subtitle?: string;
   warehouseOptions: string[];
@@ -3417,16 +3423,20 @@ function ProductEditModal({
     { key: 'coreWeight', label: 'Trọng lượng lõi (kg)' },
     { key: 'bagWeight', label: 'Trọng lượng túi (kg)' },
     { key: 'plasticWeight', label: 'Trọng lượng nhựa + phụ gia (kg)' },
-    { key: 'openingStock', label: 'Tồn đầu' },
-    { key: 'inbound', label: 'Nhập' },
-    { key: 'outbound', label: 'Xuất' },
-    { key: 'stock', label: 'Tồn kho' },
-    { key: 'minStock', label: 'Tồn tối thiểu' },
-    { key: 'origin', label: 'Nguồn gốc' },
     { key: 'description', label: 'Mô tả', span: true }
   ];
+  if (!hideStockAndOrigin) {
+    fields.splice(-1, 0,
+      { key: 'openingStock', label: 'Tồn đầu' },
+      { key: 'inbound', label: 'Nhập' },
+      { key: 'outbound', label: 'Xuất' },
+      { key: 'stock', label: 'Tồn kho' },
+      { key: 'minStock', label: 'Tồn tối thiểu' },
+      { key: 'origin', label: 'Nguồn gốc' }
+    );
+  }
   const handleSave = async () => {
-    await onSave(form);
+    await onSave({ ...form, code: generatedCode ?? form.code, nature: fixedNature ?? form.nature });
   };
 
   const renderSelectField = (
@@ -3478,7 +3488,9 @@ function ProductEditModal({
               <span className="text-xs font-black uppercase tracking-wider text-zinc-500">
                 {field.label}{field.required ? ' *' : ''}
               </span>
-              {field.key === 'nature'
+              {field.key === 'nature' && fixedNature !== undefined
+                ? <input type="text" value={fixedNature} readOnly className={productFieldClass} />
+                : field.key === 'nature'
                 ? renderSelectField('nature', natureSelectOptions, 'Chọn tính chất', 'Tìm tính chất...', true)
                 : field.key === 'group'
                   ? renderSelectField('group', groupSelectOptions, 'Chọn nhóm VTHH', 'Tìm nhóm...', true)
@@ -3495,7 +3507,8 @@ function ProductEditModal({
                       : (
                 <input
                   type="text"
-                  value={form[field.key]}
+                  value={field.key === 'code' ? generatedCode ?? form.code : form[field.key]}
+                  readOnly={field.key === 'code' && generatedCode !== undefined}
                   onChange={event => setForm(prev => ({ ...prev, [field.key]: event.target.value }))}
                   className={productFieldClass}
                 />
@@ -3517,6 +3530,98 @@ function ProductEditModal({
         </div>
       </div>
     </div>
+  );
+}
+
+async function loadProductWarehouses(): Promise<string[]> {
+  try {
+    const res = await fetch('/api/quan-ly-kho');
+    const data = await res.json();
+    const records: Array<{ ten_kho?: string }> = res.ok && Array.isArray(data?.records) ? data.records : [];
+    return ensureStandardWarehouses([...new Set(records.map(record => String(record.ten_kho ?? '').trim()).filter(Boolean))]);
+  } catch {
+    return ensureStandardWarehouses([]);
+  }
+}
+
+async function createProduct(form: ProductFormState, autoMngcCode = false) {
+  if (!form.code.trim() && !form.name.trim()) throw new Error('Vui lòng nhập mã SP hoặc tên sản phẩm.');
+  if (!form.warehouse.trim()) throw new Error('Vui lòng chọn kho lưu trữ.');
+
+  const res = await fetch('/api/san-pham', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...productFormToPayload(form), ...(autoMngcCode ? { autoMngcCode } : {}) })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Không thể thêm sản phẩm.');
+  return data.product;
+}
+
+export function CreateProductModal({ catalog, onClose, onCreated }: {
+  catalog: ProductRow[];
+  onClose: () => void;
+  onCreated: (product: ProductRow | undefined) => void;
+}) {
+  const [warehouses, setWarehouses] = useState(() => ensureStandardWarehouses([]));
+  const [generatedCode, setGeneratedCode] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    void loadProductWarehouses().then(setWarehouses);
+    const controller = new AbortController();
+    void fetch('/api/san-pham/ma-mngc-tiep-theo', { cache: 'no-store', signal: controller.signal })
+      .then(async res => {
+        const data = await res.json();
+        if (!res.ok || !data.code) throw new Error('Không thể tải mã SP dự kiến. Mã sẽ được sinh khi lưu.');
+        setGeneratedCode(data.code);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFormError('Không thể tải mã SP dự kiến. Mã sẽ được sinh khi lưu.');
+      });
+    return () => controller.abort();
+  }, []);
+
+  const options = (field: 'nature' | 'group' | 'unit') => [...new Set(
+    catalog.map(product => String(product[field] ?? '').trim()).filter(value => value && value !== '-')
+  )].sort((a, b) => a.localeCompare(b, 'vi'));
+
+  const save = async (form: ProductFormState) => {
+    if (!form.name.trim()) {
+      setFormError('Vui lòng nhập tên sản phẩm.');
+      return;
+    }
+    setIsSaving(true);
+    setFormError('');
+    let raw: unknown;
+    try {
+      raw = await createProduct(form, true);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Không thể thêm sản phẩm.');
+      return;
+    } finally {
+      setIsSaving(false);
+    }
+    onCreated(normalizeProducts([raw])[0]);
+  };
+
+  return (
+    <ProductEditModal
+      mode="add"
+      product={null}
+      generatedCode={generatedCode}
+      fixedNature="Gia công"
+      hideStockAndOrigin
+      warehouseOptions={warehouses}
+      natureOptions={options('nature')}
+      groupOptions={options('group')}
+      unitOptions={options('unit')}
+      isSaving={isSaving}
+      formError={formError}
+      onClose={onClose}
+      onSave={save}
+    />
   );
 }
 
@@ -3626,21 +3731,7 @@ export function ProductsPanel({
   }, []);
 
   useEffect(() => {
-    const loadWarehouses = async () => {
-      try {
-        const res = await fetch('/api/quan-ly-kho');
-        const data = await res.json().catch(() => ({}));
-        const records: Array<{ ten_kho?: string }> = res.ok && Array.isArray(data?.records) ? data.records : [];
-        setWarehouseOptions(
-          ensureStandardWarehouses(
-            Array.from(new Set(records.map(record => String(record.ten_kho ?? '').trim()).filter(Boolean)))
-          )
-        );
-      } catch {
-        setWarehouseOptions(ensureStandardWarehouses([]));
-      }
-    };
-    void loadWarehouses();
+    void loadProductWarehouses().then(setWarehouseOptions);
   }, []);
 
   const loadProducts = async () => {
@@ -3807,32 +3898,13 @@ export function ProductsPanel({
   };
 
   const handleCreateProduct = async (form: ProductFormState) => {
-    if (!form.code.trim() && !form.name.trim()) {
-      setProductFormError('Vui lòng nhập mã SP hoặc tên sản phẩm.');
-      return;
-    }
-    if (!form.warehouse.trim()) {
-      setProductFormError('Vui lòng chọn kho lưu trữ.');
-      return;
-    }
-
     setIsSavingProduct(true);
     setProductFormError('');
     const nplToCopy = cutPieceNplItems;
 
     try {
-      const res = await fetch('/api/san-pham', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(productFormToPayload(form))
-      });
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Không thể thêm sản phẩm.');
-      }
-
-      const createdId = String(data?.product?.id ?? '').trim();
+      const created = await createProduct(form);
+      const createdId = String(created?.id ?? '').trim();
       let copiedNpl = false;
       if (createdId && nplToCopy.length > 0) {
         try {
@@ -3852,7 +3924,7 @@ export function ProductsPanel({
             : 'Đã thêm sản phẩm mới. Hãy lập phiếu nhập kho thành phẩm để sinh serial và mã QR.'
       );
       // saveProductNplItems đã reload danh sách khi copy thành phần.
-      if (!copiedNpl && !upsertProductLocal(data?.product)) await loadProducts();
+      if (!copiedNpl && !upsertProductLocal(created)) await loadProducts();
     } catch (error: any) {
       setProductFormError(error.message || 'Không thể thêm sản phẩm.');
     } finally {

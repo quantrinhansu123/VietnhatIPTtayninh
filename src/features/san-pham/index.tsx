@@ -4652,12 +4652,22 @@ export function ProductsPanel({
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Không thể cấp mã QR mới.');
       const records: Array<Record<string, unknown>> = Array.isArray(data.records) ? data.records : [];
-      const labels: WarehouseProductQrPrintLabel[] = records.map(record => ({
-        key: String(record.id ?? record.ma_qr ?? ''),
-        payload: String(record.ma_qr ?? '').trim(),
-        productCode: String(record.ma_sp_goc ?? '').trim(),
-        productName: String(record.ten_sp ?? '').trim() || '-'
-      })).filter(label => Boolean(label.key && label.payload && label.productCode));
+      const productsById = new Map(selectedPrintProducts.map(product => [product.id, product]));
+      const labels: WarehouseProductQrPrintLabel[] = records.map(record => {
+        const product = productsById.get(String(record.san_pham_id ?? ''));
+        const name = String(record.ten_sp ?? '').trim() || product?.name || '';
+        const coreWeight = parseProductSpecNumber(product?.coreWeight ?? '');
+        const hasCoreSpec = /(?:không\s+lõi\b|lõi\s*(?:nặng\s+)?\d+(?:[.,]\d+)?\s*kg\b)/iu.test(name);
+        const coreSpec = coreWeight !== null && coreWeight > 0 && !hasCoreSpec
+          ? `lõi ${formatNumber(coreWeight, 3)} kg`
+          : '';
+        return {
+          key: String(record.id ?? record.ma_qr ?? ''),
+          payload: String(record.ma_qr ?? '').trim(),
+          productCode: String(record.ma_sp_goc ?? '').trim(),
+          productName: [name, coreSpec].filter(Boolean).join(', ') || '-'
+        };
+      }).filter(label => Boolean(label.key && label.payload && label.productCode));
       if (labels.length !== totalPrintCopies) {
         throw new Error('CSDL trả về thiếu mã QR. Chưa thể mở tem để in.');
       }

@@ -2726,6 +2726,7 @@ export function isBbThanhPhamProductWarehouse(warehouse?: string | null): boolea
  * Mã SP đủ điều kiện vào tab Báo cáo sản lượng / Nhập TP từ phiếu Thành phẩm.
  * - Kho thành phẩm: luôn nhận
  * - Chưa gán `ten_kho`: vẫn nhận (nhiều SP BB trên danh sách sản lượng chưa điền kho)
+ * - Tính chất «Gia công»: nhận dù ở kho khác
  * - Kho hàng hỏng / rác: loại
  */
 export function isBbSanLuongThanhPhamCatalogProduct(product: ProductRow | undefined | null): boolean {
@@ -2735,6 +2736,8 @@ export function isBbSanLuongThanhPhamCatalogProduct(product: ProductRow | undefi
   if (isBbDamagedGoodsProductWarehouse(warehouse) || isBbRacMaterialWarehouse(warehouse)) {
     return false;
   }
+  // Hàng gia công để ở «Kho hàng hóa» nhưng vẫn tiêu nhựa của ca → phải tính vào Nhập thành phẩm.
+  if (normalizeBbProductWarehouseKey(product.nature) === 'gia cong') return true;
   return isBbThanhPhamProductWarehouse(warehouse);
 }
 

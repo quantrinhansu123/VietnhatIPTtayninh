@@ -458,9 +458,13 @@ export async function fetchCanTuDongSlimRecords(opts: {
   if (from) params.set('from', shiftIsoDateByDays(from, -3) || from);
   if (to) params.set('to', shiftIsoDateByDays(to, 3) || to);
   const res = await fetch(`/api/can-tu-dong?${params.toString()}`);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(String(data?.error || 'Không tải được cân tự động.'));
-  return Array.isArray(data?.records) ? (data.records as CanTuDongRecord[]) : [];
+  const data = await res.json().catch(() => null);
+  // Tải đứt giữa chừng vẫn có status 200: phải báo lỗi, không coi là «chưa cân cuộn nào»
+  // (nếu không, Tính toán lấy định mức và lưu đè số sai).
+  if (!res.ok || !Array.isArray(data?.records)) {
+    throw new Error(String(data?.error || 'Không tải đủ dữ liệu cân tự động. Bấm «Tính toán» lại.'));
+  }
+  return data.records as CanTuDongRecord[];
 }
 
 export async function fetchCanTuDongTongHop(opts: {

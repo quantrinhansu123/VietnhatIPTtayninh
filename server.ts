@@ -7961,18 +7961,23 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
   const types = filter.loaiPhieu ? [filter.loaiPhieu] : (['nhap', 'xuat'] as const);
   for (const loaiPhieu of types) {
     const { header: headerTable, line: lineTable } = warehouseTables(loaiPhieu);
-    let headerQuery: any = supabaseKho.from(headerTable).select(WAREHOUSE_HEADER_SELECT).eq('da_xoa', false);
-    if (filter.maPhieu) headerQuery = headerQuery.eq('ma_phieu', filter.maPhieu);
-    if (filter.tenKho) headerQuery = headerQuery.eq('kho', filter.tenKho);
-    if (filter.fromDate) headerQuery = headerQuery.gte('ngay', filter.fromDate);
-    if (filter.toDate) headerQuery = headerQuery.lte('ngay', filter.toDate);
-    const { data: headers, error: headerError } = await headerQuery
-      .order('ngay', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(5000);
-    if (headerError) throw headerError;
+    // Supabase trả tối đa 1000 dòng/lần (kể cả .limit(5000)) → phải phân trang, nếu không tồn kho thiếu phiếu cũ.
+    const headers = await fetchAllPagesParallel(withCount => {
+      let query: any = supabaseKho!
+        .from(headerTable)
+        .select(WAREHOUSE_HEADER_SELECT, withCount ? { count: 'exact' } : undefined)
+        .eq('da_xoa', false);
+      if (filter.maPhieu) query = query.eq('ma_phieu', filter.maPhieu);
+      if (filter.tenKho) query = query.eq('kho', filter.tenKho);
+      if (filter.fromDate) query = query.gte('ngay', filter.fromDate);
+      if (filter.toDate) query = query.lte('ngay', filter.toDate);
+      return query
+        .order('ngay', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('ma_phieu', { ascending: false });
+    });
 
-    const headerByCode = new Map((headers || []).map((header: any) => [String(header.ma_phieu), header]));
+    const headerByCode = new Map(headers.map((header: any) => [String(header.ma_phieu), header]));
     const codes = [...headerByCode.keys()] as string[];
     const codeBatches: string[][] = [];
     for (let index = 0; index < codes.length; index += 100) codeBatches.push(codes.slice(index, index + 100));
@@ -7984,6 +7989,7 @@ async function loadWarehouseMovementsFromKho(filter: WarehouseMovementFilter = {
           .select(WAREHOUSE_LINE_SELECT)
           .in('ma_phieu', batch)
           .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
           .range(offset, offset + 999);
         if (lineError) throw lineError;
         out.push(...(lines || []));
@@ -8387,6 +8393,7 @@ async function buildMaterialMovementTotalsForCodes(
           .from(lineTable)
           .select('ma_sp, so_luong, ma_phieu')
           .in('ma_sp', batch)
+          .order('id')
           .range(offset, offset + 999);
         if (error) {
           console.error(`Supabase ${lineTable} movement totals error:`, error);
@@ -8423,14 +8430,15 @@ async function buildMaterialMovementTotalsForCodes(
       const batch = slipCodes.slice(index, index + 100);
       const { data, error } = await supabaseKho
         .from(headerTable)
-        .select('ma_phieu, treo')
+        .select('ma_phieu, treo, da_xoa')
         .in('ma_phieu', batch);
       if (error) {
         console.error(`Supabase ${headerTable} treo lookup error:`, error);
         continue;
       }
       for (const row of (data || []) as Record<string, any>[]) {
-        if (row.treo === true) {
+        // Phiếu treo chưa xác nhận và phiếu đã xóa mềm đều không tính vào tồn.
+        if (row.treo === true || row.da_xoa === true) {
           treoSkipped.add(`${loaiPhieu}|${String(row.ma_phieu ?? '').trim()}`);
         }
       }

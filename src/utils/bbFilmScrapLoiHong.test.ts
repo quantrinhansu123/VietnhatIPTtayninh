@@ -5,6 +5,7 @@ import type { MaterialRow } from '../features/kho-nvl';
 import type { ProductRow } from '../features/san-pham/types';
 import {
   isLoiHongFilmScrapAliasCode,
+  isLoiHongHangRacCode,
   resolveBbLoiHongCardWeightByKind,
   resolveBbLoiHongNhuakmNcTotalKg,
   splitAcceptanceLoiHongWeightKg,
@@ -57,8 +58,14 @@ function makeDamagedLine(partial: Partial<BbDamagedGoodsLineRow>): BbDamagedGood
   };
 }
 
-test('isLoiHongFilmScrapAliasCode matches RAC and R-MX without matching plastic or normal codes', () => {
-  assert.equal(isLoiHongFilmScrapAliasCode('RAC'), true);
+test('RAC / HANG RAC là hàng rác (nhựa); R-MX / RAC MANG mới là rác màng', () => {
+  assert.equal(isLoiHongFilmScrapAliasCode('RAC', 'Hàng rác'), false);
+  assert.equal(isLoiHongFilmScrapAliasCode('HANG RAC', 'Hàng rác'), false);
+  assert.equal(isLoiHongHangRacCode('RAC'), true);
+  assert.equal(isLoiHongHangRacCode('HANG RAC'), true);
+  assert.equal(isLoiHongHangRacCode('RAC MANG'), false);
+  assert.equal(isLoiHongHangRacCode('R-MX'), false);
+  assert.equal(isLoiHongHangRacCode('MT-HANG RAC'), false);
   assert.equal(isLoiHongFilmScrapAliasCode('R-MX', 'Rác - Màng xi'), true);
   assert.equal(isLoiHongFilmScrapAliasCode('RAC MANG'), true);
   assert.equal(isLoiHongFilmScrapAliasCode('MT-HANG RAC'), true);
@@ -69,7 +76,7 @@ test('isLoiHongFilmScrapAliasCode matches RAC and R-MX without matching plastic 
   assert.equal(isLoiHongFilmScrapAliasCode('TRACH'), false);
 });
 
-test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and excluded from plastic (3.1)', () => {
+test('RAC vào nhựa lỗi hỏng (3.1), R-MX vào rác màng (3.2)', () => {
   const acceptanceReports: AcceptanceReport[] = [
     makeAcceptance({ id: '1', mat_hang: 'NHUAKM', so_luong: 70, trong_luong: 70 }),
     makeAcceptance({ id: '2', mat_hang: 'RAC', so_luong: 36, trong_luong: 36 }),
@@ -90,9 +97,9 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
       shift: '12C1',
       machine: 'MÁY CÁCH NHIỆT 11'
     }),
-    36.08
+    0.08
   );
-  assert.equal(sumBbDamagedFilmScrapKg(damagedLines), 36.08);
+  assert.equal(sumBbDamagedFilmScrapKg(damagedLines), 0.08);
   assert.equal(
     resolveBbLoiHongNhuakmNcTotalKg({
       damagedLines,
@@ -100,10 +107,10 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
       shift: '12C1',
       machine: 'MÁY CÁCH NHIỆT 11'
     }),
-    70
+    106
   );
 
-  // Ca chỉ có RAC (không có NHUAKM): nhựa lỗi = 0, rác màng = 24.
+  // Ca chỉ có RAC (không có NHUAKM): nhựa lỗi = 24, rác màng = 0.
   const racOnlyLines = [
     makeDamagedLine({ key: '9|sp_loi|RAC|2026-12-24|12C2', shift: '12C2', productCode: 'RAC', materialCode: 'RAC', weightKg: 24 })
   ];
@@ -114,11 +121,21 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
       shift: '12C2',
       machine: 'MÁY CÁCH NHIỆT 11'
     }),
-    0
+    24
   );
-  assert.equal(sumBbDamagedFilmScrapKg(racOnlyLines), 24);
+  assert.equal(sumBbDamagedFilmScrapKg(racOnlyLines), 0);
 
-  // Card KPI: cả nhánh đọc trực tiếp acceptanceReports lẫn nhánh fallback damagedRows đều khớp 70 / 36.08.
+  // HANG RAC nhập ở tab SP rác (máy cách nhiệt) cũng vào nhựa lỗi hỏng.
+  const hangRacSpRac = [
+    makeDamagedLine({ key: '8|sp_rac|HANG RAC|2026-12-24|12C1', productCode: 'HANG RAC', materialCode: 'HANG RAC', materialName: 'Hàng rác · Hàng rác', weightKg: 13 })
+  ];
+  assert.equal(
+    resolveBbLoiHongNhuakmNcTotalKg({ damagedLines: hangRacSpRac, ngay: '2026-12-24', shift: '12C1', machine: 'MÁY CÁCH NHIỆT 11' }),
+    13
+  );
+  assert.deepEqual(sumBbDamagedGoodsWeightKgByKind(hangRacSpRac, { isInsulationMachine: true }), { plasticKg: 13, otherKg: 0 });
+
+  // Card KPI: cả nhánh đọc trực tiếp acceptanceReports lẫn nhánh fallback damagedRows đều khớp 106 / 0.08.
   const cardFromAcceptance = resolveBbLoiHongCardWeightByKind({
     damagedGroups: [],
     acceptanceReports,
@@ -129,18 +146,18 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
     machineFilter: 'MCN_11',
     includeAllMachines: true
   });
-  assert.deepEqual(cardFromAcceptance, { plasticKg: 70, otherKg: 36.08, totalKg: 106.08 });
+  assert.deepEqual(cardFromAcceptance, { plasticKg: 106, otherKg: 0.08, totalKg: 106.08 });
 
   const cardFromSnapshot = resolveBbLoiHongCardWeightByKind({
     damagedGroups: [],
     damagedRows: damagedLines,
     isInsulationMachine: true
   });
-  assert.deepEqual(cardFromSnapshot, { plasticKg: 70, otherKg: 36.08, totalKg: 106.08 });
+  assert.deepEqual(cardFromSnapshot, { plasticKg: 106, otherKg: 0.08, totalKg: 106.08 });
 
   assert.deepEqual(sumBbDamagedGoodsWeightKgByKind(damagedLines, { isInsulationMachine: true }), {
-    plasticKg: 70,
-    otherKg: 36.08
+    plasticKg: 106,
+    otherKg: 0.08
   });
 
   assert.deepEqual(splitAcceptanceLoiHongWeightKg(acceptanceReports[0], []), {
@@ -149,8 +166,8 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
     tongKg: 70
   });
   assert.deepEqual(splitAcceptanceLoiHongWeightKg(acceptanceReports[1], []), {
-    nhuaKg: 0,
-    mangKg: 36,
+    nhuaKg: 36,
+    mangKg: 0,
     tongKg: 36
   });
   assert.deepEqual(splitAcceptanceLoiHongWeightKg(acceptanceReports[2], []), {
@@ -160,7 +177,7 @@ test('RAC and R-MX saved as SP loi are counted into film scrap (3.2) and exclude
   });
 });
 
-test('buildBbTieuHaoNvlThucDungRows allocates RAC + R-MX into 3.2 film material loiHongKg', () => {
+test('buildBbTieuHaoNvlThucDungRows: chỉ R-MX vào màng xi (3.2)', () => {
   const orderGroups: BbProductionOrderGroup[] = [
     {
       groupKey: 'LSX309|2026-12-24|12C1',
@@ -234,5 +251,5 @@ test('buildBbTieuHaoNvlThucDungRows allocates RAC + R-MX into 3.2 film material 
   const filmRow = rows.find(row => row.materialCode === 'MANG19mic-1.54m');
   assert.ok(filmRow, 'MANG19mic-1.54m row should be present in 3.2');
   assert.equal(filmRow.isPlasticNvl, false);
-  assert.equal(filmRow.loiHongKg, 36.08);
+  assert.equal(filmRow.loiHongKg, 0.08);
 });

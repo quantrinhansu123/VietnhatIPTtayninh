@@ -1443,7 +1443,7 @@ function isBbDamagedPlasticContributorRow(
   options?: { isInsulationMachine?: boolean }
 ): boolean {
   if (isBbDamagedFilmScrapRow(row)) return false;
-  if (row.key.includes('|sp_loi|')) return true;
+  if (row.key.includes('|sp_loi|') || isLoiHongHangRacCode(row.productCode)) return true;
   return String(row.materialName || '').startsWith('Hàng hỏng');
 }
 
@@ -4002,7 +4002,6 @@ function isDamagedRowKind(row: BbDamagedGoodsLineRow, kind: 'sp_loi' | 'sp_rac')
 
 /** SP / mã rác màng trên báo cáo hàng hỏng ↔ NVL màng xi trên BOM. */
 const LOI_HONG_FILM_SCRAP_ALIAS_CODES = new Set([
-  'RAC',
   'RMX',
   'RACMANG',
   'MTHANGRAC',
@@ -4021,7 +4020,13 @@ function compactLoiHongMaterialCode(code: string) {
     .replace(/[^A-Z0-9]+/g, '');
 }
 
-/** RAC / R-MX / RAC MANG / MT-HANG RAC (và biến thể) — mã rác màng trên Báo cáo sản lượng. */
+/** «Hàng rác» (mã RAC / HANG RAC) là nhựa lỗi hỏng; chỉ «Rác - Màng xi» (R-MX / RAC MANG) mới là rác màng. */
+export function isLoiHongHangRacCode(code: string) {
+  const key = compactLoiHongMaterialCode(code);
+  return key === 'RAC' || key === 'HANGRAC';
+}
+
+/** R-MX / RAC MANG / MT-HANG RAC (và biến thể) — mã rác màng trên Báo cáo sản lượng. */
 export function isLoiHongFilmScrapAliasCode(code: string, name = '') {
   const codeKey = compactLoiHongMaterialCode(code);
   // compact bỏ dấu/khoảng trắng/gạch: "R-MX"→RMX, "RAC MANG"→RACMANG, "MT-HANG RAC"→MTHANGRAC
@@ -4122,20 +4127,27 @@ export function resolveBbLoiHongNhuakmNcTotalKg(input: {
 }): number {
   const { nhuakmKg, ncKg, rmnKg } = sumLoiHongNhuakmNcKgFromDamagedRecords(input);
   const namedTotal = nhuakmKg + ncKg + rmnKg;
-  if (namedTotal > 0) return roundQty(namedTotal, 4);
 
-  let spLoiTotal = 0;
   const filteredLines = filterBbDamagedLinesForShiftBucket(
     input.damagedLines || [],
     { ngay: input.ngay, shift: input.shift, machine: input.machine },
     input.shiftSettings
   );
+  // Hàng rác luôn cộng thêm, dù nhập ở tab SP lỗi hay SP rác.
+  const hangRacTotal = filteredLines.reduce(
+    (sum, row) => sum + (isLoiHongHangRacCode(row.productCode) && row.weightKg > 0 ? row.weightKg : 0),
+    0
+  );
+  if (namedTotal > 0) return roundQty(namedTotal + hangRacTotal, 4);
+
+  let spLoiTotal = 0;
   for (const row of filteredLines) {
+    if (isLoiHongHangRacCode(row.productCode)) continue;
     if (isBbDamagedFilmScrapRow(row)) continue;
     if (!isDamagedRowKind(row, 'sp_loi')) continue;
     if (row.weightKg > 0) spLoiTotal += row.weightKg;
   }
-  return roundQty(spLoiTotal, 4);
+  return roundQty(spLoiTotal + hangRacTotal, 4);
 }
 
 /** Gán KL tuyệt đối cho NHUAKM / NC / RMN (không chia % với mã NVL chính). */
@@ -4456,7 +4468,7 @@ export function sumBbDamagedGoodsWeightKgByKind(
       continue;
     }
 
-    if (isDamagedRowKind(row, 'sp_loi')) {
+    if (isDamagedRowKind(row, 'sp_loi') || isLoiHongHangRacCode(row.productCode)) {
       plasticKg += kg;
       continue;
     }
@@ -4539,7 +4551,7 @@ export function resolveBbLoiHongCardWeightByKind(input: {
       if (!isLoi && !isRac) continue;
 
       const isFilm = isAcceptanceFilmScrapRacMangReport(report);
-      if (isLoi && !isFilm) {
+      if ((isLoi && !isFilm) || isLoiHongHangRacCode(resolveAcceptanceReportProductCode(report.mat_hang))) {
         plasticKg += kg;
         continue;
       }
@@ -4554,7 +4566,7 @@ export function resolveBbLoiHongCardWeightByKind(input: {
     // Fallback snapshot damagedRows (đã lọc SP lỗi / SP rác).
     for (const row of input.damagedRows || []) {
       if (!(row.weightKg > 0)) continue;
-      if (isDamagedRowKind(row, 'sp_loi') && !isBbDamagedFilmScrapRow(row)) {
+      if ((isDamagedRowKind(row, 'sp_loi') && !isBbDamagedFilmScrapRow(row)) || isLoiHongHangRacCode(row.productCode)) {
         plasticKg += row.weightKg;
         continue;
       }
@@ -4672,6 +4684,9 @@ export function splitAcceptanceLoiHongWeightKg(
     return { nhuaKg: 0, mangKg: kg, tongKg: kg };
   }
   if (isAcceptanceHangHongSanLuongReport(report)) {
+    return { nhuaKg: kg, mangKg: 0, tongKg: kg };
+  }
+  if (isLoiHongHangRacCode(resolveAcceptanceReportProductCode(report.mat_hang))) {
     return { nhuaKg: kg, mangKg: 0, tongKg: kg };
   }
   // SP rác khác (trừ rác màng) → mangKg để banner «Vật tư khác» máy bao bì nhận được.

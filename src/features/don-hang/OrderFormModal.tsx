@@ -7,6 +7,7 @@ import {
   ORDER_TYPE_OPTIONS,
   ORDER_STATUS_OPTIONS,
   ORDER_STATUS_DEFAULT,
+  ORDER_PRODUCT_WAREHOUSES,
   orderFieldClass,
   normalizeOrderProducts,
   findOrderProductByCode,
@@ -126,7 +127,7 @@ export function OrderFormModal({
           const nextStaff = normalizeHcmBusinessStaffOptions(staffData);
           setStaffOptions(nextStaff);
           setCustomerOptions(normalizeCustomerOptions(customerData));
-          setProductOptions(normalizeOrderProducts(productData, mode === 'add' ? 'Kho thành phẩm' : ''));
+          setProductOptions(normalizeOrderProducts(productData, mode === 'add' ? ORDER_PRODUCT_WAREHOUSES : undefined));
           if (mode === 'add' && currentUser?.name) {
             setOrderForm(prev => ({
               ...prev,

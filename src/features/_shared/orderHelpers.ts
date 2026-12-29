@@ -129,11 +129,14 @@ export function normalizeCustomerOptions(data: unknown): CustomerOption[] {
     .filter((item): item is CustomerOption => Boolean(item));
 }
 
-export function normalizeOrderProducts(data: unknown, warehouse = ''): OrderProductOption[] {
+export const ORDER_PRODUCT_WAREHOUSES = ['Kho thành phẩm', 'Kho hàng hóa'];
+
+export function normalizeOrderProducts(data: unknown, warehouses: readonly string[] = []): OrderProductOption[] {
+  const warehouseKeys = new Set(warehouses.map(normalizeLookupText));
   return normalizeProducts(data)
     .filter(product =>
-      !warehouse ||
-      ((normalizeLookupText(product.warehouse) === normalizeLookupText(warehouse) ||
+      !warehouseKeys.size ||
+      ((warehouseKeys.has(normalizeLookupText(product.warehouse)) ||
         // ten_kho có thể trống: dựa vào tính chất "Thành phẩm"
         (!product.warehouse && normalizeLookupText(product.nature) === normalizeLookupText('Thành phẩm'))) &&
         !product.code.trim().toUpperCase().startsWith('MT-'))

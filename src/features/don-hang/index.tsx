@@ -13,6 +13,7 @@ import {
   ORDER_TYPE_OPTIONS,
   ORDER_STATUS_OPTIONS,
   ORDER_STATUS_DEFAULT,
+  ORDER_PRODUCT_WAREHOUSES,
   orderFieldClass,
   normalizeOrderProducts,
   findOrderProductByCode,
@@ -579,7 +580,7 @@ export function OrdersPanel({
         const res = await fetch('/api/san-pham?format=table&include_nvl=1');
         const data = await res.json().catch(() => ({}));
         if (cancelled || !res.ok) return;
-        setProductCatalog(normalizeOrderProducts(data, ''));
+        setProductCatalog(normalizeOrderProducts(data));
       } catch {
         if (!cancelled) setProductCatalog([]);
       }
@@ -625,7 +626,7 @@ export function OrdersPanel({
           const nextStaff = normalizeHcmBusinessStaffOptions(staffData);
           setStaffOptions(nextStaff);
           setCustomerOptions(normalizeCustomerOptions(customerData));
-          setProductOptions(normalizeOrderProducts(productData, formMode === 'add' ? 'Kho thành phẩm' : ''));
+          setProductOptions(normalizeOrderProducts(productData, formMode === 'add' ? ORDER_PRODUCT_WAREHOUSES : undefined));
           if (formMode === 'add' && currentUser?.name) {
             setOrderForm(prev => ({
               ...prev,

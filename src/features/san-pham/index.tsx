@@ -3393,8 +3393,13 @@ function ProductEditModal({
   }, [defaultWarehouse, mode, product?.id, seedForm?.code]);
 
   const natureSelectOptions = useMemo(
-    () => withCurrentSelectOption(natureOptions, form.nature),
-    [form.nature, natureOptions]
+    () => {
+      const options = normalizeWarehouseName(form.warehouse) === normalizeWarehouseName(GOODS_WAREHOUSE_NAME)
+        ? withCurrentSelectOption(natureOptions, 'Băng dính')
+        : natureOptions;
+      return withCurrentSelectOption(options, form.nature);
+    },
+    [form.nature, form.warehouse, natureOptions]
   );
   const groupSelectOptions = useMemo(
     () => withCurrentSelectOption(groupOptions, form.group),

@@ -5,7 +5,6 @@ import delivery3d from '@iconify-icons/fluent-emoji/package';
 import expense3d from '@iconify-icons/fluent-emoji/receipt';
 import mileage3d from '@iconify-icons/fluent-emoji/motorway';
 import payment3d from '@iconify-icons/fluent-emoji/money-bag';
-import route3d from '@iconify-icons/fluent-emoji/world-map';
 import {
   BookOpen,
   Check,
@@ -51,7 +50,6 @@ import {
   CustomerPaymentsView,
   upsertVehicleRow,
   VehicleDeliveryRequestsView,
-  VehicleDeliveryRouteView,
   VehicleExpensesView,
   VehicleKmLogsView,
   VehicleLogsView
@@ -105,7 +103,7 @@ type DriverReconciliation = {
 
 type VehicleForm = Omit<Vehicle, 'id'>;
 
-type VehicleView = 'vehicles' | 'reconciliation' | 'payroll' | 'payroll_slip' | 'delivery' | 'route' | 'expenses' | 'logs' | 'km_log' | 'payments';
+type VehicleView = 'vehicles' | 'reconciliation' | 'payroll' | 'payroll_slip' | 'delivery' | 'logs' | 'km_log' | 'payments';
 
 const VEHICLE_VIEW_CARDS = [
   {
@@ -121,21 +119,9 @@ const VEHICLE_VIEW_CARDS = [
     icon3d: delivery3d
   },
   {
-    view: 'route',
-    title: 'Tuyến',
-    desc: 'Sắp thứ tự giao hàng từng khách theo ngày và xe.',
-    icon3d: route3d
-  },
-  {
-    view: 'expenses',
-    title: 'Chi phí xe',
-    desc: 'Ghi nhận nhiên liệu, sửa chữa và chi phí vận hành.',
-    icon3d: expense3d
-  },
-  {
     view: 'logs',
-    title: 'Nhật ký KM xe',
-    desc: 'Theo dõi số KM đi, về và hành trình xe.',
+    title: 'Nhật ký xe',
+    desc: 'Theo dõi số KM đi, về, lệnh xuất hàng và chi phí xe.',
     icon3d: mileage3d
   },
   {
@@ -307,6 +293,7 @@ export function VehiclesPanel({
 }) {
   const { canCreate, canEdit, canDelete } = useTabAccess('vehicles');
   const [activeView, setActiveView] = useState<VehicleView | null>(null);
+  const [logSubTab, setLogSubTab] = useState<'logs' | 'expenses'>('logs');
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [rows, setRows] = useState<DriverReconciliation[]>([]);
   const [drivers, setDrivers] = useState<DriverOption[]>([]);
@@ -789,10 +776,6 @@ export function VehiclesPanel({
         </>
       ) : activeView === 'delivery' ? (
         <VehicleDeliveryRequestsView vehicles={vehicles} staff={staff} />
-      ) : activeView === 'route' ? (
-        <VehicleDeliveryRouteView />
-      ) : activeView === 'expenses' ? (
-        <VehicleExpensesView vehicles={vehicles} staff={staff} currentUser={currentUser} />
       ) : activeView === 'km_log' ? (
         <VehicleKmLogsView vehicles={vehicles} staff={staff} />
       ) : activeView === 'payments' ? (
@@ -802,7 +785,36 @@ export function VehiclesPanel({
       ) : activeView === 'payroll_slip' ? (
         <DriverPayrollSlipView />
       ) : (
-        <VehicleLogsView vehicles={vehicles} staff={staff} />
+        <div className="space-y-3">
+          <div role="tablist" aria-label="Nhật ký xe" className="inline-flex gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+            {(
+              [
+                { id: 'logs', label: 'Nhật ký xe' },
+                { id: 'expenses', label: 'Chi phí xe' }
+              ] as const
+            ).map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={logSubTab === tab.id}
+                onClick={() => setLogSubTab(tab.id)}
+                className={`h-9 rounded-lg px-4 text-xs font-black uppercase tracking-wide transition ${
+                  logSubTab === tab.id
+                    ? 'bg-white text-brand-700 shadow-sm ring-1 ring-slate-200'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {logSubTab === 'logs' ? (
+            <VehicleLogsView vehicles={vehicles} staff={staff} currentUser={currentUser} />
+          ) : (
+            <VehicleExpensesView vehicles={vehicles} staff={staff} currentUser={currentUser} />
+          )}
+        </div>
       ))}
 
       {viewingVehicle && (

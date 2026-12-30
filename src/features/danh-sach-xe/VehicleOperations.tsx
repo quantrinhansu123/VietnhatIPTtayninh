@@ -2129,10 +2129,12 @@ function ExpenseModal({
 
 export function VehicleLogsView({
   vehicles,
-  staff
+  staff,
+  currentUser
 }: {
   vehicles: VehicleOption[];
   staff: StaffOption[];
+  currentUser?: { id: string; name: string } | null;
 }) {
   const { canCreate, canEdit, canDelete } = useTabAccess('vehicles');
   const [rows, setRows] = useState<VehicleLog[]>([]);
@@ -2277,6 +2279,7 @@ export function VehicleLogsView({
           initial={editing || undefined}
           vehicles={vehicles}
           staff={staff}
+          currentUser={currentUser}
           onClose={() => setEditing(undefined)}
           onSaved={async raw => {
             setEditing(undefined);
@@ -2299,18 +2302,24 @@ function LogModal({
   initial,
   vehicles,
   staff,
+  currentUser,
   onClose,
   onSaved
 }: {
   initial?: VehicleLog;
   vehicles: VehicleOption[];
   staff: StaffOption[];
+  currentUser?: { id: string; name: string } | null;
   onClose: () => void;
   onSaved: (raw: unknown) => void | Promise<void>;
 }) {
   const [form, setForm] = useState<Omit<VehicleLog, 'id'>>(() => {
     const base = emptyVehicleLogForm();
-    if (!initial) return base;
+    if (!initial) {
+      const loginName = (currentUser?.name || '').trim().toLowerCase();
+      const me = loginName ? staff.find(item => item.name.trim().toLowerCase() === loginName) : undefined;
+      return me ? { ...base, ma_nhan_su: me.code, nhan_vien_phu_trach: me.name } : base;
+    }
     const { id: _id, ...rest } = initial;
     return {
       ...base,
@@ -2524,6 +2533,8 @@ function LogModal({
                 ...prev,
                 xe_id: vehicle?.id || '',
                 bien_so_xe: vehicle?.bien_so_xe || '',
+                ma_nhan_su: vehicle?.tai_xe_phu_trach ? vehicle.ma_tai_xe || '' : prev.ma_nhan_su,
+                nhan_vien_phu_trach: vehicle?.tai_xe_phu_trach || prev.nhan_vien_phu_trach,
                 chi_tiet_mat_hang: [],
                 ...flattenProductLines([]),
                 tien_ds_lx1: 0,
@@ -2585,7 +2596,7 @@ function LogModal({
                     type="number"
                     min={0}
                     step={0.1}
-                    value={item.value}
+                    value={item.value === 0 ? '' : item.value}
                     onChange={event => item.onValueChange(event.target.value)}
                     className={`${inputClass} text-right`}
                     placeholder="0"
@@ -2997,13 +3008,18 @@ export function VehicleKmLogsView({
                   <td className="px-3 py-2.5 text-right">{formatNumber(row.so_km_ve)}</td>
                   <td className="px-3 py-2.5 text-right font-black text-emerald-700">{formatNumber(row.tong_km)}</td>
                   <td className="px-3 py-2.5">
-                    {row.anh_url ? (
-                      <a href={row.anh_url} target="_blank" rel="noreferrer" className="inline-flex h-10 w-14 overflow-hidden rounded-lg border border-slate-200">
-                        <img src={cloudinaryPreviewUrl(row.anh_url, 160)} alt="Ảnh KM" loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                      </a>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
+                    {(() => {
+                      const images = parseKmImages(row.anh_url, row.anh_public_id);
+                      if (images.length === 0) return <span className="text-slate-400">—</span>;
+                      return (
+                        <div className="flex items-center gap-1">
+                          <a href={images[0].url} target="_blank" rel="noreferrer" className="inline-flex h-10 w-14 overflow-hidden rounded-lg border border-slate-200">
+                            <img src={cloudinaryPreviewUrl(images[0].url, 160)} alt="Ảnh KM" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                          </a>
+                          {images.length > 1 ? <span className="text-[11px] font-black text-slate-500">+{images.length - 1}</span> : null}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="max-w-[220px] truncate px-3 py-2.5 text-slate-500" title={row.ghi_chu}>{row.ghi_chu || '—'}</td>
                   <td className="px-3 py-2.5">
@@ -3056,6 +3072,36 @@ export function VehicleKmLogsView({
   );
 }
 
+type KmImage = { url: string; publicId: string };
+
+/** Ảnh KM: 1 ảnh lưu như cũ (URL thường); nhiều ảnh lưu dạng mảng JSON trong cùng cột. */
+function parseKmImages(anhUrl: string, anhPublicId: string): KmImage[] {
+  const url = (anhUrl || '').trim();
+  if (!url) return [];
+  if (url.startsWith('[')) {
+    try {
+      const urls = JSON.parse(url) as unknown;
+      let ids: unknown = [];
+      try { ids = JSON.parse(anhPublicId || '[]'); } catch { ids = []; }
+      if (Array.isArray(urls)) {
+        return urls
+          .map((item, index) => ({ url: String(item || ''), publicId: Array.isArray(ids) ? String(ids[index] || '') : '' }))
+          .filter(item => item.url);
+      }
+    } catch { /* rơi xuống xử lý như URL đơn */ }
+  }
+  return [{ url, publicId: anhPublicId || '' }];
+}
+
+function encodeKmImages(images: KmImage[]): { anh_url: string; anh_public_id: string } {
+  if (images.length === 0) return { anh_url: '', anh_public_id: '' };
+  if (images.length === 1) return { anh_url: images[0].url, anh_public_id: images[0].publicId };
+  return {
+    anh_url: JSON.stringify(images.map(item => item.url)),
+    anh_public_id: JSON.stringify(images.map(item => item.publicId))
+  };
+}
+
 function KmLogModal({
   initial,
   vehicles,
@@ -3099,25 +3145,31 @@ function KmLogModal({
     });
   };
 
-  const uploadPhoto = async (file?: File) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
+  const kmImages = parseKmImages(form.anh_url, form.anh_public_id);
+
+  const uploadPhotos = async (files?: FileList | null) => {
+    const list = Array.from(files || []);
+    if (list.length === 0) return;
+    if (list.some(file => !file.type.startsWith('image/'))) {
       setError('Ảnh nhật ký KM phải là file ảnh.');
       return;
     }
-    if (file.size > 12 * 1024 * 1024) {
-      setError('Ảnh không được vượt quá 12 MB.');
+    if (list.some(file => file.size > 12 * 1024 * 1024)) {
+      setError('Mỗi ảnh không được vượt quá 12 MB.');
       return;
     }
     setIsUploading(true);
     setError('');
     try {
-      const dataUrl = await fileToOptimizedImageDataUrl(file, { maxEdge: 1600, quality: 0.76 });
-      const uploaded = await uploadImage(dataUrl, 'xe/nhat_ky_km');
+      const added: KmImage[] = [];
+      for (const file of list) {
+        const dataUrl = await fileToOptimizedImageDataUrl(file, { maxEdge: 1600, quality: 0.76 });
+        const uploaded = await uploadImage(dataUrl, 'xe/nhat_ky_km');
+        added.push({ url: uploaded.imageUrl, publicId: uploaded.imagePublicId });
+      }
       setForm(prev => ({
         ...prev,
-        anh_url: uploaded.imageUrl,
-        anh_public_id: uploaded.imagePublicId
+        ...encodeKmImages([...parseKmImages(prev.anh_url, prev.anh_public_id), ...added])
       }));
     } catch (uploadError: any) {
       setError(uploadError.message || 'Không thể tải ảnh nhật ký KM.');
@@ -3203,61 +3255,65 @@ function KmLogModal({
             ) : null}
           </select>
         </Field>
-        <Field label="Số KM đi">
-          <input type="number" min={0} step={0.1} value={form.so_km_di} onChange={event => setKmField('so_km_di', event.target.value)} className={`${inputClass} text-right`} />
-        </Field>
-        <Field label="Số KM về">
-          <input type="number" min={0} step={0.1} value={form.so_km_ve} onChange={event => setKmField('so_km_ve', event.target.value)} className={`${inputClass} text-right`} />
-        </Field>
-        <Field label="Tổng KM">
-          <input type="number" min={0} step={0.1} value={form.tong_km} onChange={event => setForm(prev => ({ ...prev, tong_km: Number(event.target.value) || 0 }))} className={`${inputClass} text-right`} />
-        </Field>
+        <div className="sm:col-span-2 grid grid-cols-3 gap-3">
+          <Field label="Từ KM">
+            <input type="number" min={0} step={0.1} value={form.so_km_di === 0 ? '' : form.so_km_di} placeholder="0" onChange={event => setKmField('so_km_di', event.target.value)} className={`${inputClass} text-right`} />
+          </Field>
+          <Field label="Đến KM">
+            <input type="number" min={0} step={0.1} value={form.so_km_ve === 0 ? '' : form.so_km_ve} placeholder="0" onChange={event => setKmField('so_km_ve', event.target.value)} className={`${inputClass} text-right`} />
+          </Field>
+          <Field label="Tổng KM">
+            <input type="number" min={0} step={0.1} value={form.tong_km === 0 ? '' : form.tong_km} placeholder="0" onChange={event => setForm(prev => ({ ...prev, tong_km: Number(event.target.value) || 0 }))} className={`${inputClass} text-right`} />
+          </Field>
+        </div>
         <p className="sm:col-span-2 text-[11px] font-semibold text-slate-400">
-          Tổng KM tự tính = Số KM về − Số KM đi (vẫn có thể sửa tay).
+          Tổng KM tự tính = Đến KM − Từ KM (vẫn có thể sửa tay).
         </p>
 
         <div className="sm:col-span-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
           <p className="mb-2 text-[10px] font-black uppercase tracking-wider text-slate-500">Chụp ảnh xác nhận KM</p>
           <div className="flex flex-wrap items-center gap-3">
-            {form.anh_url ? (
-              <a href={form.anh_url} target="_blank" rel="noreferrer" className="relative block h-28 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white">
-                <img src={cloudinaryPreviewUrl(form.anh_url, 400)} alt="Ảnh KM" className="h-full w-full object-cover" />
-                <ExternalLink className="absolute right-1 top-1 h-4 w-4 rounded bg-white/90 p-0.5 text-slate-700" />
-              </a>
-            ) : (
-              <div className="flex h-28 w-40 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-[10px] font-black uppercase text-slate-400">
-                Chưa có ảnh
-              </div>
-            )}
-            <div className="flex flex-col gap-2">
-              <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700">
-                {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
-                {isUploading ? 'Đang tải...' : form.anh_url ? 'Chụp / đổi ảnh' : 'Chụp ảnh'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  disabled={isUploading}
-                  onChange={event => {
-                    void uploadPhoto(event.target.files?.[0]);
-                    event.currentTarget.value = '';
-                  }}
-                  className="hidden"
-                />
-              </label>
-              {form.anh_url ? (
+            {kmImages.map((image, index) => (
+              <div key={`${image.url}-${index}`} className="relative h-24 w-32 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                <a href={image.url} target="_blank" rel="noreferrer" className="block h-full w-full">
+                  <img src={cloudinaryPreviewUrl(image.url, 400)} alt={`Ảnh KM ${index + 1}`} className="h-full w-full object-cover" />
+                </a>
                 <button
                   type="button"
-                  onClick={() => setForm(prev => ({ ...prev, anh_url: '', anh_public_id: '' }))}
-                  className="h-9 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700"
+                  aria-label="Xóa ảnh"
+                  onClick={() => setForm(prev => ({
+                    ...prev,
+                    ...encodeKmImages(parseKmImages(prev.anh_url, prev.anh_public_id).filter((_, i) => i !== index))
+                  }))}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-rose-600 text-[11px] font-black leading-none text-white"
                 >
-                  Xóa ảnh
+                  ×
                 </button>
-              ) : null}
-            </div>
+              </div>
+            ))}
+            {kmImages.length === 0 ? (
+              <div className="flex h-24 w-32 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white text-[10px] font-black uppercase text-slate-400">
+                Chưa có ảnh
+              </div>
+            ) : null}
+            <label className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-black text-slate-700">
+              {isUploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
+              {isUploading ? 'Đang tải...' : 'Chụp ảnh'}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={isUploading}
+                onChange={event => {
+                  void uploadPhotos(event.target.files);
+                  event.currentTarget.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
           </div>
           <p className="mt-2 text-[11px] font-semibold text-slate-400">
-            Trên điện thoại sẽ mở camera. Ảnh được nén trước khi tải lên.
+            Bấm «Chụp ảnh» nhiều lần hoặc chọn nhiều ảnh cùng lúc. Ảnh được nén trước khi tải lên.
           </p>
         </div>
 

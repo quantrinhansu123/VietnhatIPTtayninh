@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Bảng** | `chi_phi_xe` |
-| **Tab** | `vehicles` → `/danh-sach-xe` → Chi phí xe |
+| **Tab** | `vehicles` → `/danh-sach-xe` → Nhật ký xe → tab Chi phí xe |
 | **SQL** | `supabase-danh-sach-xe.sql` |
 
 ## API

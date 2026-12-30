@@ -51,6 +51,7 @@ import {
 } from 'lucide-react';
 import { downloadStaffExcel, downloadStaffExcelTemplate, parseStaffExcel } from '../../utils/staffExcel';
 import { showAppToast } from '../../lib/appToast';
+import StaffCostStructure, { DriverMonthlyRevenueSummary } from './StaffCostStructure';
 
 export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
   const { canCreate, canEdit, canDelete } = useTabAccess('hr');
@@ -58,6 +59,8 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [searchText, setSearchText] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [positionFilter, setPositionFilter] = useState('');
   const [viewPermissionsMember, setViewPermissionsMember] = useState<HrMember | null>(null);
   const [viewMember, setViewMember] = useState<{ member: HrMember; departmentName: string } | null>(null);
   const [editTarget, setEditTarget] = useState<
@@ -379,12 +382,44 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
       a.localeCompare(b, 'vi')
     );
   }, [selectedBranch]);
+  const { roleOptions: branchRoleOptions, positionOptions: branchPositionOptions } = useMemo(() => {
+    const roles = new Set<string>();
+    const positions = new Set<string>();
+    if (selectedBranch) {
+      const departments = departmentFilter
+        ? selectedBranch.departments.filter(department => department.name === departmentFilter)
+        : selectedBranch.departments;
+      departments.forEach(department =>
+        department.members.forEach(member => {
+          const role = (member.role || '').trim();
+          const position = (member.position || '').trim();
+          if (role) roles.add(role);
+          if (position) positions.add(position);
+        })
+      );
+    }
+    const sorted = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b, 'vi'));
+    return { roleOptions: sorted(roles), positionOptions: sorted(positions) };
+  }, [departmentFilter, selectedBranch]);
   const filteredDepartments = useMemo(() => {
     if (!selectedBranch) return [];
 
-    const scopedDepartments = departmentFilter
+    const departmentScoped = departmentFilter
       ? selectedBranch.departments.filter(department => department.name === departmentFilter)
       : selectedBranch.departments;
+    const scopedDepartments =
+      roleFilter || positionFilter
+        ? departmentScoped
+            .map(department => ({
+              ...department,
+              members: department.members.filter(
+                member =>
+                  (!roleFilter || (member.role || '').trim() === roleFilter) &&
+                  (!positionFilter || (member.position || '').trim() === positionFilter)
+              )
+            }))
+            .filter(department => department.members.length > 0)
+        : departmentScoped;
 
     if (!normalizedSearch) return scopedDepartments;
 
@@ -400,7 +435,7 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
         department.lead.toLowerCase().includes(normalizedSearch) ||
         department.members.length > 0
       );
-  }, [departmentFilter, normalizedSearch, selectedBranch]);
+  }, [departmentFilter, normalizedSearch, positionFilter, roleFilter, selectedBranch]);
 
   const totalDepartments = selectedBranch?.departments.length ?? 0;
   const totalMembers = selectedBranch?.departments.reduce((sum, department) => sum + department.members.length, 0) ?? 0;
@@ -522,10 +557,12 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
     return [...names].sort((a, b) => a.localeCompare(b, 'vi'));
   }, [branches]);
 
-  const hasActiveFilters = Boolean(searchText) || Boolean(departmentFilter);
+  const hasActiveFilters = Boolean(searchText) || Boolean(departmentFilter) || Boolean(roleFilter) || Boolean(positionFilter);
   const resetFilters = () => {
     setSearchText('');
     setDepartmentFilter('');
+    setRoleFilter('');
+    setPositionFilter('');
   };
 
   return (
@@ -678,8 +715,30 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
           label="Phòng ban"
           options={branchDepartmentOptions}
           value={departmentFilter || 'all'}
-          onChange={value => setDepartmentFilter(value === 'all' ? '' : value)}
+          onChange={value => {
+            setDepartmentFilter(value === 'all' ? '' : value);
+            setRoleFilter('');
+            setPositionFilter('');
+          }}
           searchPlaceholder="Tìm phòng ban..."
+          compact
+        />
+
+        <FilterCombobox
+          label="Chức vụ"
+          options={branchRoleOptions}
+          value={roleFilter || 'all'}
+          onChange={value => setRoleFilter(value === 'all' ? '' : value)}
+          searchPlaceholder="Tìm chức vụ..."
+          compact
+        />
+
+        <FilterCombobox
+          label="Vị trí"
+          options={branchPositionOptions}
+          value={positionFilter || 'all'}
+          onChange={value => setPositionFilter(value === 'all' ? '' : value)}
+          searchPlaceholder="Tìm vị trí..."
           compact
         />
       </TableToolbar>
@@ -762,7 +821,6 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
                 <TableHeadCell>Tên đăng nhập</TableHeadCell>
                 <TableHeadCell>Mật khẩu</TableHeadCell>
                 <TableHeadCell>Chữ ký</TableHeadCell>
-                <TableHeadCell className="min-w-[220px]">Quyền xem (JSON)</TableHeadCell>
                 <TableHeadCell>Trạng thái</TableHeadCell>
                 <TableHeadCell align="center">Thao tác</TableHeadCell>
               </TableHead>
@@ -814,16 +872,6 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
                         ) : (
                           <span className="text-zinc-400">—</span>
                         )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setViewPermissionsMember(member)}
-                          className="max-w-[280px] truncate text-left text-[11px] font-semibold text-[#ef1b2d] underline decoration-dotted underline-offset-2 hover:text-[#b30d1c]"
-                          title={formatStaffViewPermissionsJson(member.viewPermissions)}
-                        >
-                          {summarizeStaffViewPermissions(member.viewPermissions)}
-                        </button>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3">
                         <StatusBadge
@@ -884,7 +932,7 @@ export function HumanResourcesPanel({ onBack }: { onBack: () => void }) {
                   );
                 })}
                 {tableRows.length === 0 && !isLoadingStaff && (
-                  <TableEmptyRow colSpan={canDelete ? 13 : 12}>Không có nhân sự phù hợp bộ lọc.</TableEmptyRow>
+                  <TableEmptyRow colSpan={canDelete ? 12 : 11}>Không có nhân sự phù hợp bộ lọc.</TableEmptyRow>
                 )}
               </TableBody>
             </TableShell>
@@ -956,6 +1004,11 @@ function StaffDetailModal({
   onEdit: () => void;
   canEdit?: boolean;
 }) {
+  const [detailTab, setDetailTab] = useState<'info' | 'cost' | 'driver_revenue'>('info');
+  useEffect(() => {
+    setDetailTab('info');
+  }, [member.id, member.code]);
+
   const rows: [string, string][] = [
     ['Họ tên', member.name],
     ['Mã NV', member.code || '—'],
@@ -971,8 +1024,8 @@ function StaffDetailModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-2xl border border-zinc-200 bg-white shadow-2xl sm:rounded-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
+      <div className="flex max-h-[94vh] w-full max-w-[96vw] flex-col overflow-hidden rounded-t-2xl border border-zinc-200 bg-white shadow-2xl sm:rounded-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-5 py-3.5">
           <div>
             <h3 className="text-sm font-black uppercase tracking-wider text-zinc-950">Chi tiết nhân sự</h3>
             <p className="mt-0.5 text-xs font-semibold text-zinc-500">{member.name}</p>
@@ -985,50 +1038,84 @@ function StaffDetailModal({
             Đóng
           </button>
         </div>
-        <div className="space-y-2 p-4">
-          <dl className="grid grid-cols-1 gap-1.5">
-            {rows.map(([label, value]) => (
-              <div key={label} className="flex items-start justify-between gap-3 rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2">
-                <dt className="text-xs font-black uppercase tracking-wider text-zinc-500">{label}</dt>
-                <dd className="text-right text-sm font-semibold text-zinc-800">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2">
-            <p className="text-xs font-black uppercase tracking-wider text-zinc-500">Chữ ký</p>
-            {member.signatureUrl ? (
-              <div className="mt-2 flex items-center gap-3">
-                <div className="flex h-16 w-32 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-white p-1">
-                  <img
-                    src={cloudinaryPreviewUrl(member.signatureUrl, 320)}
-                    alt={`Chữ ký ${member.name}`}
-                    loading="lazy"
-                    decoding="async"
-                    className="max-h-full max-w-full object-contain"
-                  />
-                </div>
-                <a
-                  href={member.signatureUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
-                >
-                  Mở ảnh gốc
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-            ) : (
-              <p className="mt-1 text-sm font-semibold text-zinc-500">Chưa có chữ ký.</p>
-            )}
-          </div>
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3 py-2">
-            <p className="text-xs font-black uppercase tracking-wider text-zinc-500">Quyền xem menu</p>
-            <p className="mt-1 text-sm font-semibold text-zinc-800">
-              {summarizeStaffViewPermissions(member.viewPermissions)}
-            </p>
-          </div>
+        <div role="tablist" aria-label="Chi tiết nhân sự" className="flex shrink-0 gap-1.5 border-b border-zinc-200 px-5">
+          {(
+            [
+              { id: 'info', label: 'Thông tin' },
+              { id: 'cost', label: 'Cơ cấu chi phí' },
+              { id: 'driver_revenue', label: 'Doanh số lái xe' }
+            ] as const
+          ).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={detailTab === tab.id}
+              onClick={() => setDetailTab(tab.id)}
+              className={`-mb-px h-11 border-b-2 px-4 text-sm font-bold transition ${
+                detailTab === tab.id
+                  ? 'border-[#ef1b2d] text-[#ef1b2d]'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-        <div className="flex justify-end gap-2 border-t border-zinc-200 px-4 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          {detailTab === 'info' ? (
+            <div className="space-y-3">
+              <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {rows.map(([label, value]) => (
+                  <div key={label} className="flex items-start justify-between gap-3 rounded-lg border border-zinc-100 bg-zinc-50 px-3.5 py-2.5">
+                    <dt className="text-xs font-black uppercase tracking-wider text-zinc-500">{label}</dt>
+                    <dd className="text-right text-sm font-semibold text-zinc-800">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3.5 py-2.5">
+                  <p className="text-xs font-black uppercase tracking-wider text-zinc-500">Chữ ký</p>
+                  {member.signatureUrl ? (
+                    <div className="mt-2 flex items-center gap-3">
+                      <div className="flex h-16 w-32 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-white p-1">
+                        <img
+                          src={cloudinaryPreviewUrl(member.signatureUrl, 320)}
+                          alt={`Chữ ký ${member.name}`}
+                          loading="lazy"
+                          decoding="async"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <a
+                        href={member.signatureUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-bold text-sky-700 hover:underline"
+                      >
+                        Mở ảnh gốc
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-sm font-semibold text-zinc-500">Chưa có chữ ký.</p>
+                  )}
+                </div>
+                <div className="rounded-lg border border-zinc-100 bg-zinc-50 px-3.5 py-2.5">
+                  <p className="text-xs font-black uppercase tracking-wider text-zinc-500">Quyền xem menu</p>
+                  <p className="mt-1 text-sm font-semibold text-zinc-800">
+                    {summarizeStaffViewPermissions(member.viewPermissions)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : detailTab === 'cost' ? (
+            <StaffCostStructure maNhanSu={member.code || ''} readOnly />
+          ) : (
+            <DriverMonthlyRevenueSummary maNhanSu={member.code || ''} />
+          )}
+        </div>
+        <div className="flex shrink-0 justify-end gap-2 border-t border-zinc-200 px-5 py-3.5">
           <button
             type="button"
             onClick={onClose}
@@ -1236,7 +1323,12 @@ export function AddStaffModal({
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingSignature, setIsUploadingSignature] = useState(false);
+  const [formTab, setFormTab] = useState<'info' | 'cost' | 'driver_revenue'>('info');
   const [shiftOptions, setShiftOptions] = useState<Array<{ value: string; label: string }>>([]);
+
+  useEffect(() => {
+    if (open) setFormTab('info');
+  }, [open, editTarget]);
 
   useEffect(() => {
     if (!open) return;
@@ -1375,7 +1467,7 @@ export function AddStaffModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-zinc-950/40 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-2xl border border-zinc-200 bg-white shadow-2xl sm:rounded-2xl">
+      <div className="max-h-[94vh] w-full max-w-[96vw] overflow-y-auto rounded-t-2xl border border-zinc-200 bg-white shadow-2xl sm:rounded-2xl">
         <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
           <div>
             <h3 className="text-sm font-black uppercase tracking-wider text-zinc-950">
@@ -1398,7 +1490,42 @@ export function AddStaffModal({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
+        <div role="tablist" aria-label="Nhân sự" className="flex gap-1.5 border-b border-zinc-200 px-4">
+          {(
+            [
+              { id: 'info', label: 'Thông tin' },
+              { id: 'cost', label: 'Cơ cấu chi phí' },
+              { id: 'driver_revenue', label: 'Doanh số lái xe' }
+            ] as const
+          ).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={formTab === tab.id}
+              onClick={() => setFormTab(tab.id)}
+              className={`-mb-px h-10 border-b-2 px-4 text-sm font-bold transition ${
+                formTab === tab.id
+                  ? 'border-[#ef1b2d] text-[#ef1b2d]'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {formTab === 'cost' ? (
+          <div className="p-4">
+            <StaffCostStructure maNhanSu={isEditing ? form.code.trim() : ''} />
+          </div>
+        ) : formTab === 'driver_revenue' ? (
+          <div className="p-4">
+            <DriverMonthlyRevenueSummary maNhanSu={isEditing ? form.code.trim() : ''} />
+          </div>
+        ) : null}
+
+        <div className={`${formTab === 'info' ? 'grid' : 'hidden'} grid-cols-1 gap-3 p-4 sm:grid-cols-2`}>
           <label className="space-y-1.5">
             <span className="text-xs font-black uppercase tracking-wider text-zinc-500">Họ và tên *</span>
             <input
@@ -1573,7 +1700,7 @@ export function AddStaffModal({
             type="button"
             onClick={() => void handleSubmit()}
             disabled={isSaving || isUploadingSignature}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#ef1b2d] px-4 text-sm font-extrabold text-white transition hover:bg-[#b30d1c] disabled:cursor-not-allowed disabled:opacity-60"
+            className={`${formTab === 'info' ? 'inline-flex' : 'hidden'} h-10 items-center gap-1.5 rounded-xl bg-[#ef1b2d] px-4 text-sm font-extrabold text-white transition hover:bg-[#b30d1c] disabled:cursor-not-allowed disabled:opacity-60`}
           >
             {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             {isSaving ? 'Đang lưu...' : isEditing ? 'Cập nhật' : 'Lưu nhân sự'}

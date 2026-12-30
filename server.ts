@@ -194,12 +194,16 @@ const SUPABASE_STAFF_TABLE = process.env.SUPABASE_STAFF_TABLE || 'nhan_su';
 const SUPABASE_VEHICLES_TABLE = process.env.SUPABASE_VEHICLES_TABLE || 'danh_sach_xe';
 const SUPABASE_DRIVER_RECONCILIATION_TABLE =
   process.env.SUPABASE_DRIVER_RECONCILIATION_TABLE || 'doi_chieu_lai_xe';
+const SUPABASE_DRIVER_PAYROLL_TABLE =
+  process.env.SUPABASE_DRIVER_PAYROLL_TABLE || 'luong_lai_xe';
 const SUPABASE_VEHICLE_EXPENSES_TABLE = process.env.SUPABASE_VEHICLE_EXPENSES_TABLE || 'chi_phi_xe';
 const SUPABASE_VEHICLE_LOGS_TABLE = process.env.SUPABASE_VEHICLE_LOGS_TABLE || 'nhat_ky_xe';
 const SUPABASE_VEHICLE_DELIVERY_REQUESTS_TABLE =
   process.env.SUPABASE_VEHICLE_DELIVERY_REQUESTS_TABLE || 'yeu_cau_xuat_hang_xe';
 const SUPABASE_VEHICLE_DELIVERY_ROUTES_TABLE =
   process.env.SUPABASE_VEHICLE_DELIVERY_ROUTES_TABLE || 'tuyen_giao_hang_xe';
+const SUPABASE_STAFF_COST_STRUCTURE_TABLE =
+  process.env.SUPABASE_STAFF_COST_STRUCTURE_TABLE || 'nhan_su_co_cau_chi_phi';
 const SUPABASE_VEHICLE_KM_LOGS_TABLE = process.env.SUPABASE_VEHICLE_KM_LOGS_TABLE || 'nhat_ky_km_xe';
 const SUPABASE_CUSTOMER_PAYMENTS_TABLE =
   process.env.SUPABASE_CUSTOMER_PAYMENTS_TABLE || 'thu_tien_khach_hang';
@@ -2307,6 +2311,12 @@ function parseStaffBody(body: unknown): { error: string } | { record: Record<str
 }
 
 function vehicleWriteError(error: { code?: string; message?: string }, table: string) {
+  if (table === SUPABASE_STAFF_COST_STRUCTURE_TABLE) {
+    if (isMissingTableError(error) || isMissingColumnError(error)) {
+      return `Bảng ${table} chưa có hoặc thiếu cột. Hãy chạy file supabase-nhan-su-co-cau-chi-phi.sql trong Supabase SQL Editor.`;
+    }
+    return `Không thể lưu cơ cấu chi phí nhân sự. ${error.message || ''}`.trim();
+  }
   if (isMissingTableError(error)) {
     return `Bảng ${table} chưa tồn tại. Hãy chạy file supabase-danh-sach-xe.sql trong Supabase SQL Editor.`;
   }
@@ -3160,6 +3170,10 @@ function parseVehicleLogBody(
     .map(row => ({
       id: pickRowField(row, ['id'], '') || undefined,
       loai: pickRowField(row, ['loai'], '') || '',
+      ma_lenh: pickRowField(row, ['ma_lenh'], '') || undefined,
+      don_vi: pickRowField(row, ['don_vi'], '') || undefined,
+      don_gia: row.don_gia === undefined || row.don_gia === null ? undefined : Math.max(0, parseDriverReconciliationNumber(row.don_gia)),
+      ten_khach_hang: pickRowField(row, ['ten_khach_hang'], '') || undefined,
       ten_mat_hang: pickRowField(row, ['ten_mat_hang'], '') || '',
       ma_san_pham: pickRowField(row, ['ma_san_pham'], '') || '',
       so_luong: Math.max(0, parseDriverReconciliationNumber(row.so_luong)),
@@ -3192,7 +3206,9 @@ function parseVehicleLogBody(
   return {
     record: {
       ngay_gio: dateTime,
-      ca: pickRowField(source, ['ca', 'shift'], '') || null,
+      ...('ca' in source || 'shift' in source
+        ? { ca: pickRowField(source, ['ca', 'shift'], '') || null }
+        : {}),
       xe_id: source.xe_id === null || source.xe_id === undefined || source.xe_id === '' ? null : source.xe_id,
       bien_so_xe: plateNumber,
       ma_nhan_su: pickRowField(source, ['ma_nhan_su', 'staffCode'], '') || null,
@@ -3220,6 +3236,10 @@ function parseVehicleLogBody(
       chi_so_km_truoc: kmBefore,
       chi_so_km_ve: kmAfter,
       so_km_thuc_te: kmActual,
+      anh_km_truoc_url: pickRowField(source, ['anh_km_truoc_url', 'kmBeforeImageUrl'], '') || null,
+      anh_km_truoc_public_id: pickRowField(source, ['anh_km_truoc_public_id', 'kmBeforeImagePublicId'], '') || null,
+      anh_km_ve_url: pickRowField(source, ['anh_km_ve_url', 'kmAfterImageUrl'], '') || null,
+      anh_km_ve_public_id: pickRowField(source, ['anh_km_ve_public_id', 'kmAfterImagePublicId'], '') || null,
       so_lenh: Math.max(0, parseDriverReconciliationNumber(source.so_lenh)),
       so_chuyen: Math.max(0, parseDriverReconciliationNumber(source.so_chuyen)),
       ten_lx1: pickRowField(source, ['ten_lx1', 'driverName1'], '') || null,
@@ -3232,6 +3252,42 @@ function parseVehicleLogBody(
       ghi_chu: pickRowField(source, ['ghi_chu', 'notes'], '') || null
     }
   };
+}
+
+const STAFF_COST_FIELDS = [
+  'lcb',
+  'luong_bhxh',
+  'phu_cap_giam_doc',
+  'phu_cap_trach_nhiem',
+  'chuyen_can',
+  'an_trua',
+  'dien_thoai',
+  'xa_nha',
+  'khac',
+  'doanh_so'
+] as const;
+
+function parseStaffCostStructureBody(
+  body: unknown
+): { error: string } | { record: Record<string, unknown> } {
+  const source = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+  const staffCode = pickRowField(source, ['ma_nhan_su'], '');
+  const appliedFrom = pickRowField(source, ['ap_dung_tu'], '').slice(0, 10);
+  if (!staffCode) return { error: 'Thiếu mã nhân sự.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(appliedFrom) || Number.isNaN(Date.parse(appliedFrom))) {
+    return { error: 'Ngày áp dụng không hợp lệ.' };
+  }
+  const record: Record<string, unknown> = {
+    ma_nhan_su: staffCode,
+    ap_dung_tu: appliedFrom,
+    ghi_chu: pickRowField(source, ['ghi_chu'], '') || null
+  };
+  for (const field of STAFF_COST_FIELDS) {
+    const value = parseDriverReconciliationNumber(source[field]);
+    if (!Number.isFinite(value) || value < 0) return { error: 'Số tiền không hợp lệ.' };
+    record[field] = value;
+  }
+  return { record };
 }
 
 function parseVehicleKmLogBody(
@@ -16556,7 +16612,243 @@ export function createApp() {
     }
   });
 
+  // === API: Bảng tổng hợp lương lái xe (luong_lai_xe) ===
+  function computeDriverPayrollFields(source: Record<string, unknown>) {
+    const n = (v: unknown) => Math.max(0, parseDriverReconciliationNumber(v));
+    const mucDongBhxh = Math.round(n(source.muc_dong_bhxh));
+    const luongCoBan = Math.round(n(source.luong_co_ban));
+    const congCheDo = Math.round(n(source.cong_che_do) * 100) / 100;
+    const nghiPhep = Math.round(n(source.nghi_phep) * 100) / 100;
+    const soNgayCongQuyDoi = Math.round(n(source.so_ngay_cong_quy_doi) * 100) / 100;
+    const congHanhChinhTinhLuong = Math.round((congCheDo + nghiPhep + soNgayCongQuyDoi) * 100) / 100;
+    const luongTheoNgayCong = Math.round((luongCoBan / 26) * congHanhChinhTinhLuong);
+    const tienThuongChuyen = Math.round(n(source.tien_thuong_chuyen));
+    const tienLuatKm = Math.round(n(source.tien_luat_km));
+    const tienThuongDoanhSo = Math.round(n(source.tien_thuong_doanh_so));
+    const phuCapTrachNhiem = Math.round(n(source.phu_cap_trach_nhiem));
+    const chuyenCan = Math.round(n(source.chuyen_can));
+    const phuCapKhac = Math.round(n(source.phu_cap_khac));
+    const tongQuyLuong = Math.round(
+      (luongTheoNgayCong + tienThuongChuyen + tienLuatKm + tienThuongDoanhSo + phuCapTrachNhiem + chuyenCan + phuCapKhac) / 1000
+    ) * 1000;
+    const truTamUng = Math.round(n(source.tru_tam_ung));
+    const truBhxh = Math.round(mucDongBhxh * 0.105);
+    const truKhac = Math.round(n(source.tru_khac));
+    const phat = Math.round(n(source.phat));
+    const truCongDoan = Math.round(luongCoBan * 0.005);
+    const tongTru = truTamUng + truBhxh + truKhac + phat + truCongDoan;
+    const thucLinh = Math.round((tongQuyLuong - tongTru) / 1000) * 1000;
+    return {
+      muc_dong_bhxh: mucDongBhxh,
+      luong_co_ban: luongCoBan,
+      cong_che_do: congCheDo,
+      nghi_phep: nghiPhep,
+      so_ngay_cong_quy_doi: soNgayCongQuyDoi,
+      cong_hanh_chinh_tinh_luong: congHanhChinhTinhLuong,
+      luong_theo_ngay_cong: luongTheoNgayCong,
+      tien_thuong_chuyen: tienThuongChuyen,
+      tien_luat_km: tienLuatKm,
+      tien_thuong_doanh_so: tienThuongDoanhSo,
+      phu_cap_trach_nhiem: phuCapTrachNhiem,
+      chuyen_can: chuyenCan,
+      phu_cap_khac: phuCapKhac,
+      tong_quy_luong: tongQuyLuong,
+      tru_tam_ung: truTamUng,
+      tru_bhxh: truBhxh,
+      tru_khac: truKhac,
+      phat,
+      tru_cong_doan: truCongDoan,
+      tong_tru: tongTru,
+      thuc_linh: thucLinh,
+      so_km_thuc_di: Math.round(n(source.so_km_thuc_di) * 100) / 100,
+      so_chuyen_di: Math.round(n(source.so_chuyen_di) * 100) / 100
+    };
+  }
+
+  app.get('/api/luong-lai-xe', async (req, res) => {
+    if (!supabase) return res.json({ rows: [], total: 0, source: 'local' });
+    try {
+      const year = Number(req.query.nam ?? req.query.year);
+      const month = Number(req.query.thang ?? req.query.month);
+      const staffCode = typeof req.query.ma_nhan_su === 'string' ? req.query.ma_nhan_su.trim() : '';
+      let query = supabase
+        .from(SUPABASE_DRIVER_PAYROLL_TABLE)
+        .select('*')
+        .order('nam', { ascending: false })
+        .order('thang', { ascending: false })
+        .order('ma_nhan_su', { ascending: true });
+      if (Number.isFinite(year) && year > 0) query = query.eq('nam', Math.trunc(year));
+      if (Number.isFinite(month) && month >= 1 && month <= 12) query = query.eq('thang', Math.trunc(month));
+      if (staffCode) query = query.eq('ma_nhan_su', staffCode);
+      const { data, error } = await query;
+      if (error) return respondSupabaseReadError(res, error, SUPABASE_DRIVER_PAYROLL_TABLE, { rows: [], total: 0 });
+      return res.json({ rows: data || [], total: data?.length || 0, source: 'supabase' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || 'Lỗi khi tải bảng lương lái xe.' });
+    }
+  });
+
+  app.post('/api/luong-lai-xe/tong-hop', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const nam = Math.trunc(Number(req.body?.nam));
+    const thang = Math.trunc(Number(req.body?.thang));
+    if (!Number.isFinite(nam) || nam < 2020 || !Number.isFinite(thang) || thang < 1 || thang > 12) {
+      return res.status(400).json({ error: 'Năm hoặc tháng không hợp lệ.' });
+    }
+    try {
+      const periodEnd = new Date(Date.UTC(nam, thang, 0)).toISOString().slice(0, 10);
+      const [reconRes, costRes, existingRes] = await Promise.all([
+        supabase.from(SUPABASE_DRIVER_RECONCILIATION_TABLE).select('*').eq('nam', nam).eq('thang', thang),
+        supabase.from(SUPABASE_STAFF_COST_STRUCTURE_TABLE).select('*').lte('ap_dung_tu', periodEnd).order('ap_dung_tu', { ascending: false }),
+        supabase.from(SUPABASE_DRIVER_PAYROLL_TABLE).select('*').eq('nam', nam).eq('thang', thang)
+      ]);
+      if (reconRes.error) return res.status(500).json({ error: reconRes.error.message });
+      if (costRes.error) return res.status(500).json({ error: costRes.error.message });
+      if (existingRes.error) return res.status(500).json({ error: existingRes.error.message });
+
+      const costByStaff = new Map<string, Record<string, unknown>>();
+      for (const row of costRes.data || []) {
+        const code = String(row.ma_nhan_su || '').trim();
+        if (code && !costByStaff.has(code)) costByStaff.set(code, row);
+      }
+      const existingByStaff = new Map<string, Record<string, unknown>>();
+      for (const row of existingRes.data || []) {
+        const code = String(row.ma_nhan_su || '').trim();
+        if (code) existingByStaff.set(code, row);
+      }
+
+      const agg = new Map<string, { name: string; cong: number; trips: number; km: number; law: number; tripBonus: number; dsBonus: number }>();
+      for (const r of reconRes.data || []) {
+        const code = String(r.ma_nhan_su || '').trim();
+        if (!code) continue;
+        if (!agg.has(code)) {
+          agg.set(code, { name: String(r.ten_tai_xe || '').trim(), cong: 0, trips: 0, km: 0, law: 0, tripBonus: 0, dsBonus: 0 });
+        }
+        const a = agg.get(code)!;
+        a.cong += Number(r.tong_cong_quy_doi) || 0;
+        a.trips += Number(r.so_chuyen_di) || 0;
+        a.km += Number(r.tong_km_thuc_te) || 0;
+        a.law += Number(r.tien_thuong_luat) || 0;
+        a.tripBonus += Number(r.tien_thuong_chuyen) || 0;
+        a.dsBonus += Number(r.thuong_doanh_so) || 0;
+      }
+
+      if (agg.size === 0) {
+        return res.status(400).json({ error: `Chưa có dữ liệu đối chiếu lái xe tháng ${thang}/${nam} để tổng hợp.` });
+      }
+
+      const upserts = Array.from(agg.entries()).map(([code, a]) => {
+        const cost = costByStaff.get(code) || {};
+        const prev = existingByStaff.get(code) || {};
+        const computed = computeDriverPayrollFields({
+          muc_dong_bhxh: cost.luong_bhxh ?? prev.muc_dong_bhxh ?? 0,
+          luong_co_ban: cost.lcb ?? prev.luong_co_ban ?? 0,
+          phu_cap_trach_nhiem: cost.phu_cap_trach_nhiem ?? prev.phu_cap_trach_nhiem ?? 0,
+          chuyen_can: cost.chuyen_can ?? prev.chuyen_can ?? 0,
+          phu_cap_khac: cost.khac ?? prev.phu_cap_khac ?? 0,
+          cong_che_do: prev.cong_che_do ?? 0,
+          nghi_phep: prev.nghi_phep ?? 0,
+          so_ngay_cong_quy_doi: a.cong,
+          tien_thuong_chuyen: a.tripBonus,
+          tien_luat_km: a.law,
+          tien_thuong_doanh_so: a.dsBonus,
+          tru_tam_ung: prev.tru_tam_ung ?? 0,
+          tru_khac: prev.tru_khac ?? 0,
+          phat: prev.phat ?? 0,
+          so_km_thuc_di: a.km,
+          so_chuyen_di: a.trips
+        });
+        return {
+          nam,
+          thang,
+          ma_nhan_su: code,
+          ma_nv_excel: prev.ma_nv_excel || null,
+          ten_tai_xe: a.name || String(prev.ten_tai_xe || ''),
+          ...computed,
+          ghi_chu: prev.ghi_chu || `Tổng hợp từ đối chiếu lái xe T${thang}/${nam}`
+        };
+      });
+
+      const { data, error } = await supabase
+        .from(SUPABASE_DRIVER_PAYROLL_TABLE)
+        .upsert(upserts, { onConflict: 'nam,thang,ma_nhan_su' })
+        .select('*');
+      if (error) return res.status(500).json({ error: error.message });
+      return res.json({ success: true, count: data?.length || 0, rows: data || [] });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message || 'Lỗi khi tổng hợp lương lái xe.' });
+    }
+  });
+
+  app.post('/api/luong-lai-xe', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const source = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const nam = Math.trunc(Number(source.nam));
+    const thang = Math.trunc(Number(source.thang));
+    const maNhanSu = String(source.ma_nhan_su || '').trim();
+    const tenTaiXe = String(source.ten_tai_xe || '').trim();
+    if (!nam || !thang || thang < 1 || thang > 12 || !maNhanSu) {
+      return res.status(400).json({ error: 'Vui lòng nhập năm, tháng và chọn lái xe.' });
+    }
+    const record = {
+      nam,
+      thang,
+      ma_nhan_su: maNhanSu,
+      ma_nv_excel: String(source.ma_nv_excel || '').trim() || null,
+      ten_tai_xe: tenTaiXe || maNhanSu,
+      ...computeDriverPayrollFields(source),
+      ghi_chu: String(source.ghi_chu || '').trim() || null
+    };
+    const { data, error } = await supabase
+      .from(SUPABASE_DRIVER_PAYROLL_TABLE)
+      .upsert(record, { onConflict: 'nam,thang,ma_nhan_su' })
+      .select('*')
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+    return res.status(201).json({ success: true, row: data });
+  });
+
+  app.put('/api/luong-lai-xe/:id', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const id = String(req.params.id || '').trim();
+    const source = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    if (!id) return res.status(400).json({ error: 'Thiếu ID dòng lương.' });
+    const record = {
+      nam: Math.trunc(Number(source.nam)) || 2026,
+      thang: Math.trunc(Number(source.thang)) || 1,
+      ma_nhan_su: String(source.ma_nhan_su || '').trim(),
+      ma_nv_excel: String(source.ma_nv_excel || '').trim() || null,
+      ten_tai_xe: String(source.ten_tai_xe || '').trim(),
+      ...computeDriverPayrollFields(source),
+      ghi_chu: String(source.ghi_chu || '').trim() || null
+    };
+    const { data, error } = await supabase
+      .from(SUPABASE_DRIVER_PAYROLL_TABLE)
+      .update(record)
+      .eq('id', id)
+      .select('*')
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({ success: true, row: data });
+  });
+
+  app.delete('/api/luong-lai-xe/:id', async (req, res) => {
+    if (!supabase) return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
+    const id = String(req.params.id || '').trim();
+    if (!id) return res.status(400).json({ error: 'Thiếu ID dòng lương.' });
+    const { error } = await supabase.from(SUPABASE_DRIVER_PAYROLL_TABLE).delete().eq('id', id);
+    if (error) return res.status(500).json({ error: error.message });
+    return res.json({ success: true });
+  });
+
   const vehicleOperationRoutes = [
+    {
+      path: 'nhan-su-co-cau-chi-phi',
+      table: SUPABASE_STAFF_COST_STRUCTURE_TABLE,
+      label: 'cơ cấu chi phí nhân sự',
+      parse: parseStaffCostStructureBody,
+      dateColumn: 'ap_dung_tu'
+    },
     {
       path: 'chi-phi-xe',
       table: SUPABASE_VEHICLE_EXPENSES_TABLE,
@@ -16750,10 +17042,20 @@ export function createApp() {
 
       const payload: unknown = await response.json();
       const groups = Array.isArray(payload) ? payload : [];
-      const records = groups
+      const allRecords = groups
         .flatMap(group => Array.isArray(group) ? group : [])
-        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-        .filter(item => String(item.date || '').slice(0, 10) === date);
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      const availableDates = Array.from(new Set(
+        allRecords
+          .map(item => String(item.date || '').slice(0, 10))
+          .filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value))
+      )).sort();
+      const exactDate = availableDates.includes(date) ? date : '';
+      const latestBeforeOrEqual = availableDates.filter(value => value <= date).pop() || '';
+      const selectedDate = exactDate || latestBeforeOrEqual || availableDates[availableDates.length - 1] || '';
+      const records = selectedDate
+        ? allRecords.filter(item => String(item.date || '').slice(0, 10) === selectedDate)
+        : allRecords;
       const seen = new Set<string>();
       const options = records.flatMap(item => {
         const title = String(item.title || '').trim();
@@ -16767,7 +17069,7 @@ export function createApp() {
         }];
       });
 
-      return res.json({ date, options });
+      return res.json({ date, priceDate: selectedDate || date, options });
     } catch (err: any) {
       return res.status(502).json({
         error: err.message || `Không thể kết nối API giá xăng ngày ${date}.`
@@ -16783,6 +17085,7 @@ export function createApp() {
 
       try {
         const plateNumber = typeof req.query.bien_so_xe === 'string' ? req.query.bien_so_xe.trim() : '';
+        const staffCode = typeof req.query.ma_nhan_su === 'string' ? req.query.ma_nhan_su.trim() : '';
         const fromDate = typeof req.query.tu_ngay === 'string' ? req.query.tu_ngay.trim() : '';
         const toDate = typeof req.query.den_ngay === 'string' ? req.query.den_ngay.trim() : '';
         let query = supabase
@@ -16792,6 +17095,7 @@ export function createApp() {
           .order('id', { ascending: false });
 
         if (plateNumber) query = query.eq('bien_so_xe', plateNumber);
+        if (staffCode && route.path === 'nhan-su-co-cau-chi-phi') query = query.eq('ma_nhan_su', staffCode);
         if (fromDate) query = query.gte(route.dateColumn, fromDate);
         if (toDate) query = query.lte(route.dateColumn, toDate);
 

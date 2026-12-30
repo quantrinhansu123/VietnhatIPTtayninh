@@ -56,6 +56,7 @@ import {
   VehicleKmLogsView,
   VehicleLogsView
 } from './VehicleOperations';
+import { DriverPayrollSlipView, DriverPayrollView } from './DriverPayrollView';
 type Vehicle = {
   id: string;
   loai_xe: string;
@@ -104,7 +105,7 @@ type DriverReconciliation = {
 
 type VehicleForm = Omit<Vehicle, 'id'>;
 
-type VehicleView = 'vehicles' | 'reconciliation' | 'delivery' | 'route' | 'expenses' | 'logs' | 'km_log' | 'payments';
+type VehicleView = 'vehicles' | 'reconciliation' | 'payroll' | 'payroll_slip' | 'delivery' | 'route' | 'expenses' | 'logs' | 'km_log' | 'payments';
 
 const VEHICLE_VIEW_CARDS = [
   {
@@ -142,6 +143,24 @@ const VEHICLE_VIEW_CARDS = [
     title: 'Thu tiền khách hàng',
     desc: 'Ghi nhận các khoản tiền thu theo chuyến giao hàng.',
     icon3d: payment3d
+  },
+  {
+    view: 'reconciliation',
+    title: 'Đối chiếu lái xe',
+    desc: 'Tổng hợp công, chuyến, KM và thưởng DS theo từng xe.',
+    icon3d: mileage3d
+  },
+  {
+    view: 'payroll',
+    title: 'Bảng lương lái xe',
+    desc: 'Tổng hợp lương tháng, tạm ứng, BHXH và in phiếu lương.',
+    icon3d: payment3d
+  },
+  {
+    view: 'payroll_slip',
+    title: 'Phiếu lương lái xe',
+    desc: 'Xem và in phiếu lương từng người hoặc in hàng loạt theo tháng.',
+    icon3d: expense3d
   }
 ] as const;
 type ReconciliationForm = Omit<DriverReconciliation, 'id'>;
@@ -778,6 +797,10 @@ export function VehiclesPanel({
         <VehicleKmLogsView vehicles={vehicles} staff={staff} />
       ) : activeView === 'payments' ? (
         <CustomerPaymentsView vehicles={vehicles} staff={staff} />
+      ) : activeView === 'payroll' ? (
+        <DriverPayrollView staff={staff} />
+      ) : activeView === 'payroll_slip' ? (
+        <DriverPayrollSlipView />
       ) : (
         <VehicleLogsView vehicles={vehicles} staff={staff} />
       ))}

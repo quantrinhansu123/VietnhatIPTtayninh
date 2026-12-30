@@ -12,13 +12,14 @@
 
 ## Frontend
 
-`src/features/danh-sach-xe/VehicleOperations.tsx` — danh sách, tổng hợp và form (3 tab).
+`src/features/danh-sach-xe/VehicleOperations.tsx` — danh sách, tổng hợp và form (bỏ trường Ca và 3 tab thủ công; nhập Từ KM / Đến KM kèm chụp ảnh, chọn Lệnh xuất hàng từ `/api/lenh-xuat-hang` theo xe + ngày để tự động liệt kê số lượng & doanh số mặt hàng).
 
-### Form tabs
+### Cấu trúc form
 
-1. **Doanh thu mặt hàng** — thêm từng dòng (`chi_tiet_mat_hang`): loại + tên SP + SL + doanh thu; tự cộng `tong_mat_hang` / `tong_doanh_thu`
-2. **Số KM thực đi** — thưởng chuyến, công/thưởng KM, chỉ số KM trước/về, KM thực tế, số lệnh, số chuyến
-3. **Lương lái xe** — `ten_lx1`, `cong_lx1`, `luong_lx1`, `tien_an_lx1`, `tien_ds_lx1`, `tien_thuong_chuyen_lx1`, `tien_luat_lx1`
+1. **Thông tin chung** — ngày giờ, biển số xe, nhân viên phụ trách
+2. **Chỉ số công tơ KM** — `chi_so_km_truoc`, `chi_so_km_ve`, tự tính `so_km_thuc_te`, chụp ảnh `anh_km_truoc_url` / `anh_km_ve_url`
+3. **Lệnh xuất hàng** — lọc theo `bsx` + ngày (`ngay_gio`), cho chọn nhiều lệnh; tự động đổ `chi_tiet_mat_hang` (kèm `ma_lenh`, `don_vi`, `don_gia`, `ten_khach_hang`), tự cộng `tong_mat_hang`, `tong_doanh_thu`, `so_lenh`
+4. **Tổng chi phí & Ghi chú**
 
 ## Liên kết
 

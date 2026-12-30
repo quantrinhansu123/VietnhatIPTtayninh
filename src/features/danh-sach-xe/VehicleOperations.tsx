@@ -25,6 +25,11 @@ import {
 import { vietNhatLogoUrl } from '../../components/layout/constants';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
 import {
+  DRIVER_KM_ALLOWANCE_RATE,
+  calcDriverKmBonus,
+  calcDriverRevenueBonus
+} from './driverPayroll';
+import {
   FilterCombobox,
   MultiSelectFilter,
   TableToolbar,
@@ -77,20 +82,30 @@ type FuelPriceOption = {
   zone2_price: number;
 };
 
-function normalizeFuelPriceOptions(payload: unknown, date: string): FuelPriceOption[] {
-  const source = payload && typeof payload === 'object' && !Array.isArray(payload)
-    ? (payload as Record<string, unknown>).options
-    : payload;
-  const records = Array.isArray(source)
-    ? source.flatMap(group => Array.isArray(group) ? group : [group])
+function normalizeFuelPriceOptions(payload: unknown, date: string): { options: FuelPriceOption[]; priceDate: string } {
+  const payloadRecord = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+  const source = payloadRecord ? payloadRecord.options : payload;
+  const allRecords = Array.isArray(source)
+    ? source
+      .flatMap(group => Array.isArray(group) ? group : [group])
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     : [];
+  const availableDates = Array.from(new Set(
+    allRecords
+      .map(item => text(item.date).slice(0, 10))
+      .filter(value => /^\d{4}-\d{2}-\d{2}$/.test(value))
+  )).sort();
+  const exactDate = availableDates.includes(date) ? date : '';
+  const latestBeforeOrEqual = availableDates.filter(value => value <= date).pop() || '';
+  const selectedDate = exactDate || latestBeforeOrEqual || availableDates[availableDates.length - 1] || '';
+  const records = selectedDate
+    ? allRecords.filter(item => text(item.date).slice(0, 10) === selectedDate)
+    : allRecords;
   const seen = new Set<string>();
 
-  return records.flatMap(item => {
-    if (!item || typeof item !== 'object') return [];
-    const record = item as Record<string, unknown>;
-    const recordDate = text(record.date).slice(0, 10);
-    if (recordDate && recordDate !== date) return [];
+  const options = records.flatMap(record => {
     const title = text(record.title);
     if (!title || seen.has(title)) return [];
     seen.add(title);
@@ -101,6 +116,12 @@ function normalizeFuelPriceOptions(payload: unknown, date: string): FuelPriceOpt
       zone2_price: numberValue(record.zone2_price)
     }];
   });
+
+  const payloadPriceDate = payloadRecord ? text(payloadRecord.priceDate).slice(0, 10) : '';
+  return {
+    options,
+    priceDate: selectedDate || payloadPriceDate || date
+  };
 }
 
 type VehicleDeliveryRequest = {
@@ -438,11 +459,96 @@ function printVehicleKmLogs(
 type VehicleLogProductLine = {
   id: string;
   loai: string;
+  ma_lenh?: string;
+  don_vi?: string;
+  don_gia?: number;
+  ten_khach_hang?: string;
   ten_mat_hang: string;
   ma_san_pham: string;
   so_luong: number;
   doanh_thu: number;
 };
+
+type LogShippingOrderLine = {
+  ma_sp: string;
+  ten_sp: string;
+  don_vi: string;
+  so_luong: number;
+  don_gia: number;
+  tong_tien: number;
+  ten_khach_hang: string;
+};
+
+type LogShippingOrder = {
+  id: string;
+  ma_lenh: string;
+  ngay_xuat: string;
+  bsx: string;
+  so_km: number;
+  ten_khach_hang: string;
+  trang_thai: string;
+  chi_tiet: LogShippingOrderLine[];
+};
+
+function normalizePlateKey(value: string) {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function normalizeLogShippingOrders(payload: unknown): LogShippingOrder[] {
+  const source = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? ((payload as { orders?: unknown; rows?: unknown }).orders ?? (payload as { rows?: unknown }).rows)
+    : payload;
+  if (!Array.isArray(source)) return [];
+  return source
+    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+    .map(row => {
+      const rawDetails = Array.isArray(row.chi_tiet) ? row.chi_tiet : [];
+      const chi_tiet: LogShippingOrderLine[] = rawDetails
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map(item => {
+          const so_luong = numberValue(item.so_luong);
+          const don_gia = numberValue(item.don_gia);
+          const rawTotal = numberValue(item.tong_tien);
+          return {
+            ma_sp: text(item.ma_sp),
+            ten_sp: text(item.ten_sp),
+            don_vi: text(item.don_vi),
+            so_luong,
+            don_gia,
+            tong_tien: rawTotal > 0 ? rawTotal : so_luong * don_gia,
+            ten_khach_hang: text(item.ten_khach_hang) || text(row.ten_khach_hang)
+          };
+        });
+      return {
+        id: text(row.id) || text(row.ma_lenh),
+        ma_lenh: text(row.ma_lenh),
+        ngay_xuat: text(row.ngay_xuat).slice(0, 10),
+        bsx: text(row.bsx),
+        so_km: numberValue(row.so_km),
+        ten_khach_hang: text(row.ten_khach_hang),
+        trang_thai: text(row.trang_thai),
+        chi_tiet
+      };
+    })
+    .filter(order => order.ma_lenh);
+}
+
+function productLinesFromShippingOrders(orders: LogShippingOrder[]): VehicleLogProductLine[] {
+  return orders.flatMap(order =>
+    order.chi_tiet.map((line, index) => createProductLine({
+      id: `${order.ma_lenh}-${index}-${line.ma_sp || 'item'}`,
+      loai: '',
+      ma_lenh: order.ma_lenh,
+      don_vi: line.don_vi,
+      don_gia: line.don_gia,
+      ten_khach_hang: line.ten_khach_hang || order.ten_khach_hang,
+      ma_san_pham: line.ma_sp,
+      ten_mat_hang: line.ten_sp || line.ma_sp,
+      so_luong: line.so_luong,
+      doanh_thu: line.tong_tien
+    }))
+  );
+}
 
 type VehicleLog = {
   id: string;
@@ -475,6 +581,10 @@ type VehicleLog = {
   chi_so_km_truoc: number;
   chi_so_km_ve: number;
   so_km_thuc_te: number;
+  anh_km_truoc_url: string;
+  anh_km_truoc_public_id: string;
+  anh_km_ve_url: string;
+  anh_km_ve_public_id: string;
   so_lenh: number;
   so_chuyen: number;
   ten_lx1: string;
@@ -507,6 +617,10 @@ function createProductLine(partial?: Partial<VehicleLogProductLine>): VehicleLog
   return {
     id: partial?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     loai: partial?.loai || '',
+    ...(partial?.ma_lenh ? { ma_lenh: partial.ma_lenh } : {}),
+    ...(partial?.don_vi ? { don_vi: partial.don_vi } : {}),
+    ...(partial?.don_gia !== undefined ? { don_gia: numberValue(partial.don_gia) } : {}),
+    ...(partial?.ten_khach_hang ? { ten_khach_hang: partial.ten_khach_hang } : {}),
     ten_mat_hang: partial?.ten_mat_hang || '',
     ma_san_pham: partial?.ma_san_pham || '',
     so_luong: numberValue(partial?.so_luong),
@@ -528,6 +642,10 @@ function parseProductLines(value: unknown): VehicleLogProductLine[] {
     .map(row => createProductLine({
       id: text(row.id) || undefined,
       loai: text(row.loai),
+      ma_lenh: text(row.ma_lenh) || undefined,
+      don_vi: text(row.don_vi) || undefined,
+      don_gia: row.don_gia === undefined || row.don_gia === null ? undefined : numberValue(row.don_gia),
+      ten_khach_hang: text(row.ten_khach_hang) || undefined,
       ten_mat_hang: text(row.ten_mat_hang),
       ma_san_pham: text(row.ma_san_pham),
       so_luong: numberValue(row.so_luong),
@@ -774,6 +892,10 @@ function normalizeLogs(data: unknown): VehicleLog[] {
       chi_so_km_truoc: numberValue(row.chi_so_km_truoc),
       chi_so_km_ve: numberValue(row.chi_so_km_ve),
       so_km_thuc_te: numberValue(row.so_km_thuc_te),
+      anh_km_truoc_url: text(row.anh_km_truoc_url),
+      anh_km_truoc_public_id: text(row.anh_km_truoc_public_id),
+      anh_km_ve_url: text(row.anh_km_ve_url),
+      anh_km_ve_public_id: text(row.anh_km_ve_public_id),
       so_lenh: numberValue(row.so_lenh),
       so_chuyen: numberValue(row.so_chuyen),
       ten_lx1: text(row.ten_lx1),
@@ -818,6 +940,10 @@ function emptyVehicleLogForm(): Omit<VehicleLog, 'id'> {
     chi_so_km_truoc: 0,
     chi_so_km_ve: 0,
     so_km_thuc_te: 0,
+    anh_km_truoc_url: '',
+    anh_km_truoc_public_id: '',
+    anh_km_ve_url: '',
+    anh_km_ve_public_id: '',
     so_lenh: 0,
     so_chuyen: 0,
     ten_lx1: '',
@@ -1755,6 +1881,7 @@ function ExpenseModal({
   const [isUploading, setIsUploading] = useState(false);
   const [error, setError] = useState('');
   const [fuelOptions, setFuelOptions] = useState<FuelPriceOption[]>([]);
+  const [fuelPriceDate, setFuelPriceDate] = useState('');
   const [isLoadingFuelOptions, setIsLoadingFuelOptions] = useState(false);
   const isFuelExpense = form.loai_chi_phi === EXPENSE_TYPES[0];
   const expenseDate = form.ngay_gio.slice(0, 10);
@@ -1765,6 +1892,7 @@ function ExpenseModal({
   useEffect(() => {
     if (!isFuelExpense || !expenseDate) {
       setFuelOptions([]);
+      setFuelPriceDate('');
       return;
     }
 
@@ -1785,10 +1913,13 @@ function ExpenseModal({
             { signal: controller.signal }
           ));
         }
-        setFuelOptions(normalizeFuelPriceOptions(payload, expenseDate));
+        const normalized = normalizeFuelPriceOptions(payload, expenseDate);
+        setFuelOptions(normalized.options);
+        setFuelPriceDate(normalized.priceDate);
       } catch (loadError: any) {
         if (loadError?.name === 'AbortError') return;
         setFuelOptions([]);
+        setFuelPriceDate('');
         setError(loadError.message || 'Không thể tải danh sách diễn giải giá xăng.');
       } finally {
         if (!controller.signal.aborted) setIsLoadingFuelOptions(false);
@@ -1879,10 +2010,10 @@ function ExpenseModal({
         </Field>
         <Field label="Diễn giải *">
           {isFuelExpense ? (
-            <select
+            <SearchableSelect
               value={form.ten_chi_phi}
-              onChange={event => {
-                const title = event.target.value;
+              options={fuelOptions}
+              onChange={title => {
                 const selected = fuelOptions.find(option => option.title === title);
                 setForm(prev => ({
                   ...prev,
@@ -1890,16 +2021,17 @@ function ExpenseModal({
                   so_tien: selected?.price || 0
                 }));
               }}
-              className={inputClass}
+              placeholder="Chọn loại xăng dầu"
+              searchPlaceholder="Gõ để tìm loại xăng dầu..."
+              isLoading={isLoadingFuelOptions}
               disabled={isLoadingFuelOptions}
-            >
-              <option value="">
-                {isLoadingFuelOptions ? 'Đang tải giá xăng...' : 'Chọn loại xăng dầu'}
-              </option>
-              {fuelOptions.map(option => (
-                <option key={option.title} value={option.title}>{option.title}</option>
-              ))}
-            </select>
+              getValue={item => (item as FuelPriceOption).title}
+              getLabel={item => (item as FuelPriceOption).title}
+              inputClassName={inputClass}
+              comboboxMode
+              autoFlip
+              matchDropdownWidth
+            />
           ) : (
             <input
               value={form.ten_chi_phi}
@@ -1907,6 +2039,16 @@ function ExpenseModal({
               className={inputClass}
               placeholder="Nhập diễn giải chi phí"
             />
+          )}
+          {isFuelExpense && !isLoadingFuelOptions && fuelOptions.length > 0 && fuelPriceDate && fuelPriceDate !== expenseDate && (
+            <p className="mt-1 text-[11px] text-amber-700">
+              Chưa có giá xăng ngày {expenseDate.split('-').reverse().join('/')}, đang dùng giá mới nhất ngày {fuelPriceDate.split('-').reverse().join('/')}.
+            </p>
+          )}
+          {isFuelExpense && !isLoadingFuelOptions && fuelOptions.length === 0 && (
+            <p className="mt-1 text-[11px] text-rose-600">
+              Không tìm thấy dữ liệu giá xăng dầu cho ngày {expenseDate.split('-').reverse().join('/')}.
+            </p>
           )}
         </Field>
         <Field label="Số lượng *">
@@ -2023,7 +2165,7 @@ export function VehicleLogsView({
     const query = searchText.trim().toLocaleLowerCase('vi');
     if (!query) return rows;
     return rows.filter(row =>
-      `${row.id} ${row.ngay_gio} ${row.ca} ${row.bien_so_xe} ${row.nhan_vien_phu_trach}`
+      `${row.id} ${row.ngay_gio} ${row.bien_so_xe} ${row.nhan_vien_phu_trach} ${row.chi_so_km_truoc} ${row.chi_so_km_ve}`
         .toLocaleLowerCase('vi')
         .includes(query)
     );
@@ -2063,9 +2205,9 @@ export function VehicleLogsView({
               <tr>
                 <th className="px-3 py-2.5 font-black">ID</th>
                 <th className="px-3 py-2.5 font-black">Ngày giờ</th>
-                <th className="px-3 py-2.5 font-black">Ca</th>
                 <th className="px-3 py-2.5 font-black">BSX</th>
                 <th className="px-3 py-2.5 font-black">NV phụ trách</th>
+                <th className="px-3 py-2.5 font-black">Từ KM → Đến KM</th>
                 <th className="px-3 py-2.5 text-right font-black">Tổng mặt hàng</th>
                 <th className="px-3 py-2.5 text-right font-black">Tổng doanh thu</th>
                 <th className="px-3 py-2.5 text-right font-black">Tổng chi phí</th>
@@ -2077,9 +2219,26 @@ export function VehicleLogsView({
                 <tr key={row.id} className="hover:bg-slate-50">
                   <td className="px-3 py-2.5 font-mono text-slate-500">{row.id}</td>
                   <td className="px-3 py-2.5 font-semibold">{formatDateTime(row.ngay_gio)}</td>
-                  <td className="px-3 py-2.5 font-bold">{row.ca || '—'}</td>
                   <td className="px-3 py-2.5 font-mono font-black text-brand-700">{row.bien_so_xe}</td>
                   <td className="px-3 py-2.5">{row.nhan_vien_phu_trach || '—'}</td>
+                  <td className="px-3 py-2.5">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-semibold text-slate-700">
+                        {formatNumber(row.chi_so_km_truoc)} → {formatNumber(row.chi_so_km_ve)}
+                        {row.so_km_thuc_te > 0 ? <span className="ml-1 text-[11px] font-bold text-slate-500">({formatNumber(row.so_km_thuc_te)} km)</span> : null}
+                      </span>
+                      {(row.anh_km_truoc_url || row.anh_km_ve_url) ? (
+                        <span className="flex flex-wrap gap-2 text-[10px] font-bold">
+                          {row.anh_km_truoc_url ? (
+                            <a href={row.anh_km_truoc_url} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">Ảnh đầu</a>
+                          ) : null}
+                          {row.anh_km_ve_url ? (
+                            <a href={row.anh_km_ve_url} target="_blank" rel="noreferrer" className="text-brand-700 hover:underline">Ảnh cuối</a>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </div>
+                  </td>
                   <td className="px-3 py-2.5 text-right font-bold">{new Intl.NumberFormat('vi-VN').format(row.tong_mat_hang)}</td>
                   <td className="px-3 py-2.5 text-right font-black text-emerald-700">{formatMoney(row.tong_doanh_thu)}</td>
                   <td className="px-3 py-2.5 text-right font-black text-rose-700">{formatMoney(row.tong_chi_phi)}</td>
@@ -2111,7 +2270,7 @@ export function VehicleLogsView({
         {!isLoading && rows.length === 0 && <p className="px-4 py-10 text-center text-sm font-bold text-slate-400">Chưa có nhật ký xe.</p>}
       </section>
       <TableToolbar hasActiveFilters={Boolean(searchText)} onResetFilters={() => setSearchText('')} isLoading={isLoading}>
-        <TableSearchInput value={searchText} onChange={setSearchText} placeholder="Tìm ID, ngày, ca, biển số, nhân viên..." />
+        <TableSearchInput value={searchText} onChange={setSearchText} placeholder="Tìm ID, ngày, biển số, nhân viên, KM..." />
       </TableToolbar>
       {editing !== undefined && (
         <LogModal
@@ -2159,82 +2318,141 @@ function LogModal({
       ngay_gio: localDateTimeValue(initial.ngay_gio)
     };
   });
-  const [activeTab, setActiveTab] = useState<LogFormTab>('doanh_thu');
   const [isSaving, setIsSaving] = useState(false);
+  const [uploadingKmPhoto, setUploadingKmPhoto] = useState<'truoc' | 've' | null>(null);
   const [error, setError] = useState('');
-  const [products, setProducts] = useState<ProductOption[]>([]);
+  const [dayShippingOrders, setDayShippingOrders] = useState<LogShippingOrder[]>([]);
+  const [isLoadingShippingOrders, setIsLoadingShippingOrders] = useState(false);
+  const [shippingOrdersError, setShippingOrdersError] = useState('');
+  const [selectedOrderCodes, setSelectedOrderCodes] = useState<string[]>(() =>
+    Array.from(new Set((initial?.chi_tiet_mat_hang || []).map(line => text(line.ma_lenh)).filter(Boolean)))
+  );
+  const [hasSecondDriver, setHasSecondDriver] = useState<boolean>(() => {
+    if (!initial || initial.tong_doanh_thu <= 0 || initial.tien_ds_lx1 <= 0) return false;
+    return initial.tien_ds_lx1 / initial.tong_doanh_thu < 0.0015;
+  });
+  const logDate = form.ngay_gio.slice(0, 10);
 
   useEffect(() => {
-    let cancelled = false;
+    if (!logDate) {
+      setDayShippingOrders([]);
+      setShippingOrdersError('');
+      return;
+    }
+    const controller = new AbortController();
+    setIsLoadingShippingOrders(true);
+    setShippingOrdersError('');
     void (async () => {
       try {
-        const data = await readJson(await fetch('/api/san-pham'));
-        const rows = Array.isArray(data)
-          ? data
-          : Array.isArray((data as { products?: unknown }).products)
-            ? (data as { products: unknown[] }).products
-            : [];
-        if (cancelled) return;
-        setProducts(
-          rows
-            .map((row: unknown) => {
-              if (!row || typeof row !== 'object') return null;
-              const item = row as Record<string, unknown>;
-              const name = text(item.productName ?? item.ten_sp ?? item.name);
-              const code = text(item.productCode ?? item.ma_sp ?? item.code);
-              if (!name && !code) return null;
-              return { name: name || code, code };
-            })
-            .filter((item: ProductOption | null): item is ProductOption => Boolean(item))
+        const data = await readJson(
+          await fetch(
+            `/api/lenh-xuat-hang?tu_ngay=${encodeURIComponent(logDate)}&den_ngay=${encodeURIComponent(logDate)}`,
+            { signal: controller.signal }
+          )
         );
-      } catch {
-        if (!cancelled) setProducts([]);
+        if (!controller.signal.aborted) {
+          setDayShippingOrders(normalizeLogShippingOrders(data));
+        }
+      } catch (loadError: any) {
+        if (loadError?.name === 'AbortError') return;
+        setDayShippingOrders([]);
+        setShippingOrdersError(loadError?.message || 'Không thể tải danh sách lệnh xuất hàng.');
+      } finally {
+        if (!controller.signal.aborted) setIsLoadingShippingOrders(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [logDate]);
 
-  const setNumber = (key: keyof Omit<VehicleLog, 'id'>, value: string) => {
-    setForm(prev => ({ ...prev, [key]: Number(value) || 0 }));
-  };
+  const matchingShippingOrders = useMemo(() => {
+    const targetPlate = normalizePlateKey(form.bien_so_xe);
+    if (!targetPlate || !logDate) return [];
+    return dayShippingOrders.filter(
+      order => order.ngay_xuat === logDate && normalizePlateKey(order.bsx) === targetPlate
+    );
+  }, [dayShippingOrders, form.bien_so_xe, logDate]);
 
-  const syncProductLines = (lines: VehicleLogProductLine[]) => {
+  const syncProductLines = (lines: VehicleLogProductLine[], orderCount?: number) => {
     const flat = flattenProductLines(lines);
     setForm(prev => ({
       ...prev,
       chi_tiet_mat_hang: lines,
-      ...flat
+      ...flat,
+      tien_ds_lx1: calcDriverRevenueBonus(flat.tong_doanh_thu, hasSecondDriver),
+      ...(orderCount !== undefined ? { so_lenh: orderCount } : {})
     }));
   };
 
-  const addProductLine = () => {
-    syncProductLines([...form.chi_tiet_mat_hang, createProductLine()]);
+  const applySelectedOrders = (nextCodes: string[]) => {
+    setSelectedOrderCodes(nextCodes);
+    const codeSet = new Set(nextCodes);
+    const chosen = matchingShippingOrders.filter(order => codeSet.has(order.ma_lenh));
+    syncProductLines(productLinesFromShippingOrders(chosen), nextCodes.length);
   };
 
-  const updateProductLine = (lineId: string, patch: Partial<VehicleLogProductLine>) => {
-    syncProductLines(
-      form.chi_tiet_mat_hang.map(line => (line.id === lineId ? { ...line, ...patch } : line))
-    );
+  const toggleOrderSelection = (maLenh: string) => {
+    const nextCodes = selectedOrderCodes.includes(maLenh)
+      ? selectedOrderCodes.filter(code => code !== maLenh)
+      : [...selectedOrderCodes, maLenh];
+    applySelectedOrders(nextCodes);
   };
 
-  const removeProductLine = (lineId: string) => {
-    syncProductLines(form.chi_tiet_mat_hang.filter(line => line.id !== lineId));
+  const toggleSelectAllOrders = () => {
+    if (matchingShippingOrders.length === 0) return;
+    const allSelected = matchingShippingOrders.every(order => selectedOrderCodes.includes(order.ma_lenh));
+    applySelectedOrders(allSelected ? [] : matchingShippingOrders.map(order => order.ma_lenh));
   };
+
+  const quantityByUnit = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const line of form.chi_tiet_mat_hang) {
+      const unit = text(line.don_vi) || 'SP';
+      totals.set(unit, (totals.get(unit) || 0) + numberValue(line.so_luong));
+    }
+    return Array.from(totals.entries());
+  }, [form.chi_tiet_mat_hang]);
 
   const setKmField = (key: 'chi_so_km_truoc' | 'chi_so_km_ve', value: string) => {
     const next = Number(value) || 0;
     setForm(prev => {
       const chi_so_km_truoc = key === 'chi_so_km_truoc' ? next : prev.chi_so_km_truoc;
       const chi_so_km_ve = key === 'chi_so_km_ve' ? next : prev.chi_so_km_ve;
+      const so_km_thuc_te = Math.max(0, chi_so_km_ve - chi_so_km_truoc);
       return {
         ...prev,
         chi_so_km_truoc,
         chi_so_km_ve,
-        so_km_thuc_te: Math.max(0, chi_so_km_ve - chi_so_km_truoc)
+        so_km_thuc_te,
+        thuong_km_di: calcDriverKmBonus(so_km_thuc_te)
       };
     });
+  };
+
+  const uploadKmPhoto = async (side: 'truoc' | 've', file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Ảnh công tơ KM phải là file ảnh.');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setError('Ảnh không được vượt quá 12 MB.');
+      return;
+    }
+    setUploadingKmPhoto(side);
+    setError('');
+    try {
+      const dataUrl = await fileToOptimizedImageDataUrl(file, { maxEdge: 1600, quality: 0.76 });
+      const uploaded = await uploadImage(dataUrl, 'xe/nhat_ky_xe');
+      setForm(prev => (
+        side === 'truoc'
+          ? { ...prev, anh_km_truoc_url: uploaded.imageUrl, anh_km_truoc_public_id: uploaded.imagePublicId }
+          : { ...prev, anh_km_ve_url: uploaded.imageUrl, anh_km_ve_public_id: uploaded.imagePublicId }
+      ));
+    } catch (uploadError: any) {
+      setError(uploadError.message || 'Không thể tải ảnh công tơ KM.');
+    } finally {
+      setUploadingKmPhoto(null);
+    }
   };
 
   const save = async () => {
@@ -2246,10 +2464,11 @@ function LogModal({
     setError('');
     try {
       const endpoint = initial ? `/api/nhat-ky-xe/${encodeURIComponent(initial.id)}` : '/api/nhat-ky-xe';
+      const { ca: _ca, ...payloadWithoutCa } = form;
       const data = await readJson(await fetch(endpoint, {
         method: initial ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, ngay_gio: apiDateTimeValue(form.ngay_gio) })
+        body: JSON.stringify({ ...payloadWithoutCa, ngay_gio: apiDateTimeValue(form.ngay_gio) })
       }));
       await onSaved(data?.row);
     } catch (saveError: any) {
@@ -2259,32 +2478,57 @@ function LogModal({
     }
   };
 
-  const tabs: { id: LogFormTab; label: string }[] = [
-    { id: 'doanh_thu', label: 'Doanh thu mặt hàng' },
-    { id: 'km', label: 'Số KM thực đi' },
-    { id: 'luong', label: 'Lương lái xe' }
-  ];
-
   return (
     <OperationModal
       wide
       title={initial ? 'Sửa nhật ký xe' : 'Thêm nhật ký xe'}
-      subtitle="Doanh thu mặt hàng · KM thực đi · Tổng hợp lương lái xe"
+      subtitle="Chọn lệnh xuất hàng theo xe và ngày · Từ KM / Đến KM kèm ảnh"
       onClose={onClose}
       onSave={() => void save()}
-      isSaving={isSaving}
+      isSaving={isSaving || uploadingKmPhoto !== null}
     >
       {error && <p className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">{error}</p>}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
-        <Field label="Ngày giờ *"><input type="datetime-local" value={form.ngay_gio} onChange={event => setForm(prev => ({ ...prev, ngay_gio: event.target.value }))} className={inputClass} /></Field>
-        <Field label="Ca"><input value={form.ca} onChange={event => setForm(prev => ({ ...prev, ca: event.target.value }))} className={inputClass} placeholder="VD: Ca ngày / 12C1" /></Field>
+        <Field label="Ngày giờ *" wide>
+          <input
+            type="datetime-local"
+            value={form.ngay_gio}
+            onChange={event => {
+              const nextDateTime = event.target.value;
+              const nextDate = nextDateTime.slice(0, 10);
+              if (nextDate !== logDate) {
+                setSelectedOrderCodes([]);
+                setForm(prev => ({
+                  ...prev,
+                  ngay_gio: nextDateTime,
+                  chi_tiet_mat_hang: [],
+                  ...flattenProductLines([]),
+                  tien_ds_lx1: 0,
+                  so_lenh: 0
+                }));
+              } else {
+                setForm(prev => ({ ...prev, ngay_gio: nextDateTime }));
+              }
+            }}
+            className={inputClass}
+          />
+        </Field>
         <Field label="Biển số xe (BSX) *">
           <select
             value={form.xe_id}
             onChange={event => {
               const vehicle = vehicles.find(item => item.id === event.target.value);
-              setForm(prev => ({ ...prev, xe_id: vehicle?.id || '', bien_so_xe: vehicle?.bien_so_xe || '' }));
+              setSelectedOrderCodes([]);
+              setForm(prev => ({
+                ...prev,
+                xe_id: vehicle?.id || '',
+                bien_so_xe: vehicle?.bien_so_xe || '',
+                chi_tiet_mat_hang: [],
+                ...flattenProductLines([]),
+                tien_ds_lx1: 0,
+                so_lenh: 0
+              }));
             }}
             className={inputClass}
           >
@@ -2307,155 +2551,301 @@ function LogModal({
         </Field>
       </div>
 
-      <div className="mb-3 flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
-        {tabs.map(tab => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            className={`rounded-lg px-3 py-2 text-[11px] font-black uppercase tracking-wide transition ${
-              activeTab === tab.id
-                ? 'bg-white text-brand-700 shadow-sm ring-1 ring-slate-200'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-black uppercase tracking-wider text-slate-600">Chỉ số công tơ KM</span>
+          <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-black text-brand-700 ring-1 ring-slate-200">
+            Thực đi: {formatNumber(form.so_km_thuc_te)} km
+          </span>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([
+            {
+              side: 'truoc' as const,
+              label: 'Từ KM',
+              value: form.chi_so_km_truoc,
+              url: form.anh_km_truoc_url,
+              onValueChange: (val: string) => setKmField('chi_so_km_truoc', val),
+              onClear: () => setForm(prev => ({ ...prev, anh_km_truoc_url: '', anh_km_truoc_public_id: '' }))
+            },
+            {
+              side: 've' as const,
+              label: 'Đến KM',
+              value: form.chi_so_km_ve,
+              url: form.anh_km_ve_url,
+              onValueChange: (val: string) => setKmField('chi_so_km_ve', val),
+              onClear: () => setForm(prev => ({ ...prev, anh_km_ve_url: '', anh_km_ve_public_id: '' }))
+            }
+          ]).map(item => {
+            const isBusy = uploadingKmPhoto === item.side;
+            return (
+              <div key={item.side} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                <Field label={item.label}>
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.1}
+                    value={item.value}
+                    onChange={event => item.onValueChange(event.target.value)}
+                    className={`${inputClass} text-right`}
+                    placeholder="0"
+                  />
+                </Field>
+                <div className="flex items-center gap-2.5">
+                  {item.url ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="relative block h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                    >
+                      <img src={cloudinaryPreviewUrl(item.url, 320)} alt={`Ảnh ${item.label}`} className="h-full w-full object-cover" />
+                      <ExternalLink className="absolute right-1 top-1 h-3.5 w-3.5 rounded bg-white/90 p-0.5 text-slate-700" />
+                    </a>
+                  ) : (
+                    <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-[10px] font-bold text-slate-400">
+                      Chưa có ảnh
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1.5">
+                    <label className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-black text-slate-700 hover:bg-slate-50 ${uploadingKmPhoto !== null ? 'pointer-events-none opacity-60' : ''}`}>
+                      {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageUp className="h-3.5 w-3.5" />}
+                      {isBusy ? 'Đang tải...' : item.url ? 'Chụp / đổi ảnh' : 'Chụp ảnh'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        disabled={uploadingKmPhoto !== null}
+                        onChange={event => {
+                          void uploadKmPhoto(item.side, event.target.files?.[0]);
+                          event.currentTarget.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                    {item.url ? (
+                      <button
+                        type="button"
+                        onClick={item.onClear}
+                        className="h-7 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                      >
+                        Xóa ảnh
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-[11px] font-semibold text-slate-400">
+          Trên điện thoại sẽ mở camera. Số KM thực tế tự tính = Đến KM − Từ KM.
+        </p>
       </div>
 
-      {activeTab === 'doanh_thu' && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500">Doanh thu từng loại mặt hàng</h4>
-            <button
-              type="button"
-              onClick={addProductLine}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-3 text-xs font-extrabold text-brand-700 hover:bg-brand-100"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Thêm dòng
-            </button>
+      <section className="space-y-3">
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+                Lệnh xuất hàng
+                {form.bien_so_xe && logDate ? (
+                  <span className="ml-1.5 font-bold normal-case text-slate-500">
+                    ({form.bien_so_xe} · {logDate.split('-').reverse().join('/')})
+                  </span>
+                ) : null}
+              </h4>
+            </div>
+            {matchingShippingOrders.length > 0 ? (
+              <button
+                type="button"
+                onClick={toggleSelectAllOrders}
+                className="rounded-lg border border-brand-200 bg-white px-2.5 py-1 text-[11px] font-black text-brand-700 hover:bg-brand-50"
+              >
+                {matchingShippingOrders.every(order => selectedOrderCodes.includes(order.ma_lenh))
+                  ? 'Bỏ chọn tất cả'
+                  : `Chọn tất cả (${matchingShippingOrders.length})`}
+              </button>
+            ) : null}
+          </div>
+
+          {shippingOrdersError ? (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+              {shippingOrdersError}
+            </p>
+          ) : !form.bien_so_xe ? (
+            <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-5 text-center text-xs font-semibold text-slate-500">
+              Vui lòng chọn <span className="font-black text-slate-700">Biển số xe (BSX)</span> để xem lệnh xuất hàng.
+            </p>
+          ) : isLoadingShippingOrders ? (
+            <div className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-5 text-xs font-bold text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin text-brand-600" />
+              Đang tải lệnh xuất hàng...
+            </div>
+          ) : matchingShippingOrders.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-5 text-center text-xs font-semibold text-slate-500">
+              Không có lệnh xuất hàng của xe <span className="font-black text-slate-700">{form.bien_so_xe}</span> ngày{' '}
+              <span className="font-black text-slate-700">{logDate.split('-').reverse().join('/')}</span>.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {matchingShippingOrders.map(order => {
+                const checked = selectedOrderCodes.includes(order.ma_lenh);
+                const orderRevenue = order.chi_tiet.reduce((sum, line) => sum + line.tong_tien, 0);
+                const orderQty = order.chi_tiet.reduce((sum, line) => sum + line.so_luong, 0);
+                const customers = Array.from(
+                  new Set(order.chi_tiet.map(line => line.ten_khach_hang).filter(Boolean))
+                );
+                const customerLabel = customers.length > 0 ? customers.join(', ') : order.ten_khach_hang;
+                return (
+                  <label
+                    key={order.ma_lenh}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition ${
+                      checked
+                        ? 'border-brand-400 bg-brand-50/50 ring-1 ring-brand-200'
+                        : 'border-slate-200 bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleOrderSelection(order.ma_lenh)}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 text-brand-600 focus:ring-brand-500"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-black text-brand-700">{order.ma_lenh}</span>
+                        <span className="text-xs font-black text-emerald-700">{formatMoney(orderRevenue)}</span>
+                      </div>
+                      {customerLabel ? (
+                        <p className="mt-0.5 truncate text-[11px] font-semibold text-slate-600">{customerLabel}</p>
+                      ) : null}
+                      <p className="mt-0.5 text-[11px] font-semibold text-slate-400">
+                        {order.chi_tiet.length} mặt hàng · SL: {formatNumber(orderQty)}
+                        {order.so_km > 0 ? ` · ${formatNumber(order.so_km)} km` : ''}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-600">
+              Danh sách mặt hàng & doanh số
+            </h4>
+            <span className="text-[11px] font-bold text-slate-500">
+              {selectedOrderCodes.length} lệnh · {form.chi_tiet_mat_hang.length} dòng
+            </span>
           </div>
 
           {form.chi_tiet_mat_hang.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center text-xs font-semibold text-slate-500">
-              Chưa có dòng mặt hàng. Bấm <span className="font-black text-brand-700">Thêm dòng</span> để nhập từng loại.
+            <div className="px-4 py-6 text-center text-xs font-semibold text-slate-400">
+              Chọn lệnh xuất hàng phía trên để tự động liệt kê số lượng và doanh số mặt hàng.
             </div>
           ) : (
-            <div className="space-y-3">
-              {form.chi_tiet_mat_hang.map((line, index) => (
-                <div key={line.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Dòng {index + 1}</span>
-                    <button
-                      type="button"
-                      onClick={() => removeProductLine(line.id)}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                      title="Xóa dòng"
-                      aria-label="Xóa dòng"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <Field label="Loại mặt hàng">
-                      <select
-                        value={line.loai}
-                        onChange={event => updateProductLine(line.id, { loai: event.target.value })}
-                        className={inputClass}
-                      >
-                        <option value="">Chọn loại</option>
-                        {PRODUCT_LINE_TYPES.map(type => (
-                          <option key={type.id} value={type.id}>{type.label}</option>
-                        ))}
-                      </select>
-                    </Field>
-                    <Field label="Tên mặt hàng">
-                      <ProductNameCombobox
-                        products={products}
-                        code={line.ma_san_pham}
-                        name={line.ten_mat_hang}
-                        onChange={({ code, name }) => updateProductLine(line.id, { ma_san_pham: code, ten_mat_hang: name })}
-                      />
-                    </Field>
-                    <Field label="Số lượng">
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={line.so_luong}
-                        onChange={event => updateProductLine(line.id, { so_luong: Number(event.target.value) || 0 })}
-                        className={`${inputClass} text-right`}
-                      />
-                    </Field>
-                    <Field label="Doanh thu (VNĐ)">
-                      <MoneyInput
-                        value={line.doanh_thu}
-                        onChange={doanh_thu => updateProductLine(line.id, { doanh_thu })}
-                      />
-                    </Field>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[480px] text-left text-xs">
+                <thead className="bg-[#e8f0ed] text-[10px] font-semibold tracking-wide text-zinc-700">
+                  <tr>
+                    <th className="px-3 py-2 font-black">Lệnh</th>
+                    <th className="px-3 py-2 font-black">Mặt hàng</th>
+                    <th className="px-3 py-2 text-right font-black">SL</th>
+                    <th className="px-3 py-2 text-right font-black">Doanh số</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {form.chi_tiet_mat_hang.map(line => (
+                    <tr key={line.id}>
+                      <td className="px-3 py-2 font-mono text-[11px] font-bold text-brand-700">
+                        {line.ma_lenh || '—'}
+                      </td>
+                      <td className="px-3 py-2">
+                        <p className="font-semibold text-slate-800">
+                          {line.ma_san_pham ? `${line.ma_san_pham} · ` : ''}{line.ten_mat_hang || '—'}
+                        </p>
+                        {line.ten_khach_hang ? (
+                          <p className="text-[10px] font-medium text-slate-400">{line.ten_khach_hang}</p>
+                        ) : null}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-bold text-slate-700">
+                        {formatNumber(line.so_luong)}{line.don_vi ? ` ${line.don_vi}` : ''}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-black text-emerald-700">
+                        {formatMoney(line.doanh_thu)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t-2 border-slate-200 bg-slate-50 font-black">
+                  <tr>
+                    <td colSpan={2} className="px-3 py-2 text-right uppercase text-slate-600">Tổng</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right text-slate-800">
+                      {formatNumber(form.tong_mat_hang)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right text-emerald-700">
+                      {formatMoney(form.tong_doanh_thu)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
             </div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Tổng mặt hàng"><input type="number" min={0} step={1} value={form.tong_mat_hang} onChange={event => setNumber('tong_mat_hang', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Tổng doanh thu"><MoneyInput value={form.tong_doanh_thu} onChange={tong_doanh_thu => setForm(prev => ({ ...prev, tong_doanh_thu }))} /></Field>
-            <Field label="Tổng chi phí"><MoneyInput value={form.tong_chi_phi} onChange={tong_chi_phi => setForm(prev => ({ ...prev, tong_chi_phi }))} /></Field>
-            <Field label="Ghi chú" wide><textarea value={form.ghi_chu} onChange={event => setForm(prev => ({ ...prev, ghi_chu: event.target.value }))} className={`${inputClass} min-h-20 py-2`} /></Field>
-          </div>
-        </section>
-      )}
+          {quantityByUnit.length > 1 ? (
+            <p className="border-t border-slate-100 bg-slate-50/50 px-3 py-1.5 text-[11px] font-semibold text-slate-500">
+              Theo đơn vị: {quantityByUnit.map(([unit, qty]) => `${formatNumber(qty)} ${unit}`).join(' · ')}
+            </p>
+          ) : null}
+        </div>
 
-      {activeTab === 'km' && (
-        <section className="space-y-3">
-          <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500">Dữ liệu liên quan số KM thực đi của xe</h4>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="Thưởng chuyến (Giao hàng)"><MoneyInput value={form.thuong_chuyen_giao_hang} onChange={thuong_chuyen_giao_hang => setForm(prev => ({ ...prev, thuong_chuyen_giao_hang }))} /></Field>
-            <Field label="Công lái xe theo số KM"><input type="number" min={0} step={0.01} value={form.cong_lai_xe_theo_km} onChange={event => setNumber('cong_lai_xe_theo_km', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Thưởng KM đi"><MoneyInput value={form.thuong_km_di} onChange={thuong_km_di => setForm(prev => ({ ...prev, thuong_km_di }))} /></Field>
-            <Field label="Chỉ số KM trước khi đi"><input type="number" min={0} step={0.1} value={form.chi_so_km_truoc} onChange={event => setKmField('chi_so_km_truoc', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Chỉ số công tơ KM khi về"><input type="number" min={0} step={0.1} value={form.chi_so_km_ve} onChange={event => setKmField('chi_so_km_ve', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Số KM đi thực tế của chuyến"><input type="number" min={0} step={0.1} value={form.so_km_thuc_te} onChange={event => setNumber('so_km_thuc_te', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Số lệnh"><input type="number" min={0} step={1} value={form.so_lenh} onChange={event => setNumber('so_lenh', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Số chuyến"><input type="number" min={0} step={1} value={form.so_chuyen} onChange={event => setNumber('so_chuyen', event.target.value)} className={`${inputClass} text-right`} /></Field>
-          </div>
-          <p className="text-[11px] font-semibold text-slate-400">Số KM thực tế tự tính = KM về − KM trước (vẫn có thể sửa tay).</p>
-        </section>
-      )}
-
-      {activeTab === 'luong' && (
-        <section className="space-y-3">
-          <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-500">Vùng dữ liệu tổng hợp lương lái xe</h4>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Field label="Tên LX1">
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
+              Tạm tính thưởng lái xe
+            </h4>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-zinc-700">
               <input
-                list={`lx1-staff-${initial?.id || 'new'}`}
-                value={form.ten_lx1}
-                onChange={event => setForm(prev => ({ ...prev, ten_lx1: event.target.value }))}
-                className={inputClass}
-                placeholder="Chọn hoặc nhập tên lái xe"
+                type="checkbox"
+                checked={hasSecondDriver}
+                onChange={event => {
+                  const nextShared = event.target.checked;
+                  setHasSecondDriver(nextShared);
+                  setForm(prev => ({
+                    ...prev,
+                    tien_ds_lx1: calcDriverRevenueBonus(prev.tong_doanh_thu, nextShared)
+                  }));
+                }}
+                className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
               />
-              <datalist id={`lx1-staff-${initial?.id || 'new'}`}>
-                {staff.map(item => (
-                  <option key={`lx1-${item.code}-${item.name}`} value={item.name}>
-                    {item.code ? `${item.code} · ` : ''}{item.name}
-                  </option>
-                ))}
-              </datalist>
-            </Field>
-            <Field label="Công LX1"><input type="number" min={0} step={0.01} value={form.cong_lx1} onChange={event => setNumber('cong_lx1', event.target.value)} className={`${inputClass} text-right`} /></Field>
-            <Field label="Lương LX1"><MoneyInput value={form.luong_lx1} onChange={luong_lx1 => setForm(prev => ({ ...prev, luong_lx1 }))} /></Field>
-            <Field label="Tiền ăn LX1"><MoneyInput value={form.tien_an_lx1} onChange={tien_an_lx1 => setForm(prev => ({ ...prev, tien_an_lx1 }))} /></Field>
-            <Field label="Tiền DS LX1"><MoneyInput value={form.tien_ds_lx1} onChange={tien_ds_lx1 => setForm(prev => ({ ...prev, tien_ds_lx1 }))} /></Field>
-            <Field label="Tiền thưởng chuyến LX1"><MoneyInput value={form.tien_thuong_chuyen_lx1} onChange={tien_thuong_chuyen_lx1 => setForm(prev => ({ ...prev, tien_thuong_chuyen_lx1 }))} /></Field>
-            <Field label="Tiền luật LX1"><MoneyInput value={form.tien_luat_lx1} onChange={tien_luat_lx1 => setForm(prev => ({ ...prev, tien_luat_lx1 }))} /></Field>
+              Có lái xe 2 đi cùng (0,1% / người)
+            </label>
           </div>
-        </section>
-      )}
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-emerald-100">
+              <span className="font-semibold text-slate-600">
+                Thưởng doanh số ({hasSecondDriver ? '0,1%' : '0,2%'})
+              </span>
+              <span className="font-mono font-black text-emerald-700">{formatMoney(form.tien_ds_lx1)}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-emerald-100">
+              <span className="font-semibold text-slate-600">
+                Thưởng luật / KM ({DRIVER_KM_ALLOWANCE_RATE} đ/km)
+              </span>
+              <span className="font-mono font-black text-emerald-700">{formatMoney(form.thuong_km_di)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Tổng chi phí"><MoneyInput value={form.tong_chi_phi} onChange={tong_chi_phi => setForm(prev => ({ ...prev, tong_chi_phi }))} /></Field>
+          <Field label="Số lệnh"><input value={form.so_lenh} className={`${inputClass} bg-slate-50 text-right font-black text-slate-700`} readOnly /></Field>
+          <Field label="Ghi chú" wide><textarea value={form.ghi_chu} onChange={event => setForm(prev => ({ ...prev, ghi_chu: event.target.value }))} className={`${inputClass} min-h-20 py-2`} /></Field>
+        </div>
+      </section>
     </OperationModal>
   );
 }

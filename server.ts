@@ -2411,7 +2411,7 @@ async function validateShippingOrderCodeSequential(params: {
   if (!code) return 'Thiếu mã lệnh xuất hàng.';
   const parsedCode = parseShippingCode(code);
   if (!parsedCode) {
-    return 'Mã lệnh phải dạng LXH001 hoặc LXH2027_1 (có thể thêm hậu tố chữ, vd LXH2027_1A).';
+    return 'Mã lệnh phải dạng LXH001 hoặc LXH27_1 (có thể thêm hậu tố chữ, vd LXH27_1A).';
   }
   if (previous && code === previous) return null;
 

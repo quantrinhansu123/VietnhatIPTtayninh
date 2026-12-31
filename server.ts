@@ -1,5 +1,6 @@
 import express from 'express';
 import { normalizeShippingLineQuantity, parseShippingQuantity } from './src/features/lenh-xuat-hang/quantity';
+import { nextShippingCode, parseShippingCode } from './src/utils/shippingCode';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -2365,36 +2366,6 @@ function stripShippingOrderOptionalColumns(
   return stripped ? next : null;
 }
 
-/** Cùng quy tắc với generateNextShippingCode: LXH + STT (+ hậu tố chữ tùy chọn, vd LXH441A). */
-function parseShippingOrderStt(code: unknown): number | null {
-  const match = String(code ?? '')
-    .trim()
-    .toUpperCase()
-    .match(/^LXH(\d+)[A-Z]*$/);
-  if (!match) return null;
-  const num = Number(match[1]);
-  return Number.isFinite(num) ? num : null;
-}
-
-function isValidShippingOrderCode(code: unknown): boolean {
-  return /^LXH\d+[A-Z]*$/.test(String(code ?? '').trim().toUpperCase());
-}
-
-function formatShippingOrderCode(stt: number) {
-  const next = Math.max(1, Math.trunc(stt));
-  const width = Math.max(3, String(next).length);
-  return `LXH${String(next).padStart(width, '0')}`;
-}
-
-function nextShippingOrderCode(existingCodes: Iterable<string>) {
-  let max = 0;
-  for (const raw of existingCodes) {
-    const num = parseShippingOrderStt(raw);
-    if (num != null && num > max) max = num;
-  }
-  return formatShippingOrderCode(max + 1);
-}
-
 async function listShippingOrderCodeRows() {
   if (!supabase) return [] as Array<{ id: string; ma_lenh: string; ngay_xuat: string }>;
   const rows: Array<{ id: string; ma_lenh: string; ngay_xuat: string }> = [];
@@ -2438,11 +2409,10 @@ async function validateShippingOrderCodeSequential(params: {
   const code = String(params.maLenh || '').trim().toUpperCase();
   const previous = String(params.previousCode || '').trim().toUpperCase();
   if (!code) return 'Thiếu mã lệnh xuất hàng.';
-  if (!isValidShippingOrderCode(code)) {
-    return 'Mã lệnh phải dạng LXH001, LXH002... (có thể thêm hậu tố chữ, vd LXH441A).';
+  const parsedCode = parseShippingCode(code);
+  if (!parsedCode) {
+    return 'Mã lệnh phải dạng LXH001 hoặc LXH2027_1 (có thể thêm hậu tố chữ, vd LXH2027_1A).';
   }
-  const stt = parseShippingOrderStt(code);
-  if (stt == null) return 'Mã lệnh phải dạng LXH001, LXH002... (có thể thêm hậu tố chữ, vd LXH441A).';
   if (previous && code === previous) return null;
 
   const rows = await listShippingOrderCodeRows();
@@ -2454,24 +2424,10 @@ async function validateShippingOrderCodeSequential(params: {
   // Cập nhật / đổi mã lệnh đã có: không ép max+1 — chỉ chống trùng + đúng dạng.
   if (previous) return null;
 
-  const ngay = String(params.ngayXuat || '').trim().slice(0, 10);
-  let globalMax = 0;
-  for (const row of others) {
-    const num = parseShippingOrderStt(row.ma_lenh);
-    if (num != null && num > globalMax) globalMax = num;
-  }
-  let dayMax = 0;
-  if (ngay) {
-    for (const row of others) {
-      if (row.ngay_xuat !== ngay) continue;
-      const num = parseShippingOrderStt(row.ma_lenh);
-      if (num != null && num > dayMax) dayMax = num;
-    }
-  }
-  const expectedStt = Math.max(globalMax, dayMax) + 1;
-  const expected = formatShippingOrderCode(expectedStt);
-  if (stt !== expectedStt) {
-    return `Mã lệnh phải liền mạch theo ngày: chỉ được dùng ${expected} (hoặc ${expected}A...), không chèn số vào giữa dãy.`;
+  const expected = nextShippingCode(others.map(row => row.ma_lenh), params.ngayXuat);
+  const next = parseShippingCode(expected)!;
+  if (parsedCode.year !== next.year || parsedCode.stt !== next.stt) {
+    return `Mã lệnh phải liền mạch: chỉ được dùng ${expected} (hoặc ${expected}A...), không chèn số vào giữa dãy.`;
   }
   return null;
 }
@@ -2503,7 +2459,7 @@ async function writeShippingOrderRecord(params: {
 
   let record = { ...params.record };
   if (!String(record.ma_lenh || '').trim()) {
-    record.ma_lenh = nextShippingOrderCode(await listShippingOrderCodes());
+    record.ma_lenh = nextShippingCode(await listShippingOrderCodes(), String(record.ngay_xuat || ''));
   }
 
   let previousCode = String(params.previousCode || '').trim();
@@ -2559,9 +2515,9 @@ async function writeShippingOrderRecord(params: {
 
     try {
       const codes = await listShippingOrderCodes();
-      let nextCode = nextShippingOrderCode(codes);
+      let nextCode = nextShippingCode(codes, String(record.ngay_xuat || ''));
       if (nextCode === String(record.ma_lenh || '').trim().toUpperCase()) {
-        nextCode = formatShippingOrderCode((parseShippingOrderStt(nextCode) || 0) + 1);
+        nextCode = nextShippingCode([...codes, nextCode], String(record.ngay_xuat || ''));
       }
       record = { ...record, ma_lenh: nextCode };
       codeBumped = true;
@@ -13223,7 +13179,7 @@ export function createApp() {
     }
     try {
       const codes = await listShippingOrderCodes();
-      return res.json({ ma_lenh: nextShippingOrderCode(codes), source: 'supabase' });
+      return res.json({ ma_lenh: nextShippingCode(codes, String(_req.query.ngay || '')), source: 'supabase' });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Không lấy được mã lệnh kế tiếp.' });
     }

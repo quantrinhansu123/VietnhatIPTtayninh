@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ban, Copy, Eye, FileSpreadsheet, Loader2, Pencil, Plus, Printer, RefreshCw, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
+import { nextShippingCode, parseShippingCode } from '../../utils/shippingCode';
 import { formatShippingQuantity, normalizeShippingQuantityText, parseShippingQuantity } from './quantity';
 import { ShippingDailyReportModal, ShippingDailyReportPrintSheet } from './ShippingDailyReportModal';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
@@ -408,32 +409,18 @@ function normalizeCustomerDetails(data: unknown): CustomerDetail[] {
     .filter((item): item is CustomerDetail => Boolean(item));
 }
 
-function generateNextShippingCode(existingCodes: Iterable<string>) {
-  let max = 0;
-  for (const raw of existingCodes) {
-    const code = String(raw || '').trim().toUpperCase();
-    const match = code.match(/^LXH(\d+)[A-Z]*$/);
-    if (!match) continue;
-    const num = Number(match[1]);
-    if (Number.isFinite(num) && num > max) max = num;
-  }
-  const next = max + 1;
-  const width = Math.max(3, String(next).length);
-  return `LXH${String(next).padStart(width, '0')}`;
-}
-
-async function fetchNextShippingCode(fallbackCodes: Iterable<string> = []) {
+async function fetchNextShippingCode(fallbackCodes: Iterable<string> = [], ngayXuat = todayIso()) {
   try {
-    const res = await fetch('/api/lenh-xuat-hang/next-ma-lenh');
+    const res = await fetch(`/api/lenh-xuat-hang/next-ma-lenh?ngay=${encodeURIComponent(ngayXuat)}`);
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       const code = String((data as { ma_lenh?: string }).ma_lenh || '').trim().toUpperCase();
-      if (/^LXH\d+[A-Z]*$/.test(code)) return code;
+      if (parseShippingCode(code)) return code;
     }
   } catch {
     /* fallback local */
   }
-  return generateNextShippingCode(fallbackCodes);
+  return nextShippingCode(fallbackCodes, ngayXuat);
 }
 
 function emptyForm(code = '', staffName = ''): ShippingOrderFormState {
@@ -1095,7 +1082,7 @@ export function ShippingOrdersPanel({
       const payload = {
         ...form,
         mo_lai_phieu_xuat: reopenExportSlip,
-        ma_lenh: (form.ma_lenh.trim() || (await fetchNextShippingCode(orders.map(order => order.ma_lenh)))).toUpperCase(),
+        ma_lenh: (form.ma_lenh.trim() || (await fetchNextShippingCode(orders.map(order => order.ma_lenh), form.ngay_xuat))).toUpperCase(),
         ma_khach_hang: codes.join(', '),
         ten_khach_hang: names.join(', '),
         dia_chi_giao: groups.map(group => group.dia_chi_giao.trim()).filter(Boolean).join('\n'),
@@ -1198,7 +1185,7 @@ export function ShippingOrdersPanel({
     setCopyingId(rowKey);
     setError('');
     try {
-      const nextCode = await fetchNextShippingCode(orders.map(item => item.ma_lenh));
+      const nextCode = await fetchNextShippingCode(orders.map(item => item.ma_lenh), order.ngay_xuat);
       const payload = {
         ma_lenh: nextCode,
         ngay_xuat: order.ngay_xuat,
@@ -1788,7 +1775,16 @@ export function ShippingOrdersPanel({
                   <input
                     type="date"
                     value={form.ngay_xuat}
-                    onChange={event => setForm(prev => ({ ...prev, ngay_xuat: event.target.value }))}
+                    onChange={event => {
+                      const ngay = event.target.value;
+                      setForm(prev => ({ ...prev, ngay_xuat: ngay }));
+                      // Lệnh mới: mã đánh theo năm của ngày xuất.
+                      if (!editingId && ngay >= '2000') {
+                        void fetchNextShippingCode(orders.map(order => order.ma_lenh), ngay).then(code =>
+                          setForm(prev => (prev.ngay_xuat === ngay ? { ...prev, ma_lenh: code } : prev))
+                        );
+                      }
+                    }}
                     className={compactFieldClass}
                   />
                 </label>

@@ -24,3 +24,9 @@ export function nextShippingCode(existingCodes: Iterable<string>, ngayXuat?: str
   }
   return year ? `LXH${year % 100}_${max + 1}` : `LXH${String(max + 1).padStart(3, '0')}`;
 }
+
+/** Cũ trước, mới sau: LXH1306 < LXH27_1 < LXH27_2 < LXH28_1. */
+export function compareShippingCodes(a: string, b: string) {
+  const year = (code: string) => parseShippingCode(code)?.year || 0;
+  return year(a) - year(b) || String(a || '').localeCompare(String(b || ''), 'vi', { numeric: true });
+}

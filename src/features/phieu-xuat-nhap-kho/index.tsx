@@ -32,6 +32,7 @@ import {
   X
 } from 'lucide-react';
 import { formatNumber, formatMoney, formatPercent, parseMoneyInput, parsePercentInput, sanitizeMoneyInput } from '../../utils';
+import { compareShippingCodes } from '../../utils/shippingCode';
 import { machineSlipCodeToken, warehouseSlipCodeGroupPrefix } from '../../utils/warehouseSlipCode';
 import { formatFractionalQty, formatRollQty, parseRollQty, rollQtyAtLeast, rollQtyExceeds } from '../../utils/rollFraction';
 import {
@@ -2972,7 +2973,7 @@ export function WarehouseSlipPanel({
         order =>
           !isShippingOrderFullyExported(order, resolveExportedByOrderCode(exportedByOrder, order.ma_lenh))
       )
-      .sort((a, b) => a.ma_lenh.localeCompare(b.ma_lenh, 'vi', { numeric: true }));
+      .sort((a, b) => compareShippingCodes(a.ma_lenh, b.ma_lenh));
   }, [shippingOrders, slipDate, exportedByOrder]);
 
   useEffect(() => {
@@ -7053,7 +7054,7 @@ export function WarehouseHistoryPanel({
       .sort(
         (a, b) =>
           b.day.localeCompare(a.day) ||
-          a.maLenh.localeCompare(b.maLenh, 'vi', { numeric: true })
+          compareShippingCodes(a.maLenh, b.maLenh)
       );
     return {
       rows,

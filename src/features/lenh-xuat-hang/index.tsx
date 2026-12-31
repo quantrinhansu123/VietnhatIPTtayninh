@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Ban, Copy, Eye, FileSpreadsheet, Loader2, Pencil, Plus, Printer, RefreshCw, Save, Trash2, Truck } from 'lucide-react';
 import { useTabAccess } from '../../app/useTabAccess';
 import { formatMoney, formatNumber } from '../../utils';
-import { nextShippingCode, parseShippingCode } from '../../utils/shippingCode';
+import { compareShippingCodes, nextShippingCode, parseShippingCode } from '../../utils/shippingCode';
 import { formatShippingQuantity, normalizeShippingQuantityText, parseShippingQuantity } from './quantity';
 import { ShippingDailyReportModal, ShippingDailyReportPrintSheet } from './ShippingDailyReportModal';
 import { SearchableSelect } from '../../components/shared/SearchableSelect';
@@ -657,8 +657,8 @@ export function ShippingOrdersPanel({
           .includes(q);
       return matchesDate && matchesStatus && matchesGroup && matchesSearch;
     })
-      // Mã lệnh từ cao xuống thấp; numeric để LXH1000 > LXH999 và LXH938B > LXH938A.
-      .sort((a, b) => String(b.ma_lenh || '').localeCompare(String(a.ma_lenh || ''), 'vi', { numeric: true }));
+      // Mã lệnh từ mới xuống cũ (LXH27_… đứng trên LXH1306).
+      .sort((a, b) => compareShippingCodes(b.ma_lenh, a.ma_lenh));
   }, [orders, searchText, selectedStatus, selectedGroup, dateFrom, dateTo]);
 
   const visibleIds = useMemo(

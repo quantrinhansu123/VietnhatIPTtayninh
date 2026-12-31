@@ -287,9 +287,9 @@ type SavedProductScanRow = {
   created_at?: string | null;
 };
 
-/** Hàng không quét QR, nhập số lượng tay trên phiếu xuất: túi niêm phong, bao bì tấm... (theo tên mặt hàng). */
+/** Hàng không quét QR, nhập số lượng tay trên phiếu xuất: túi niêm phong, bao bì tấm, băng keo... (theo tên mặt hàng). */
 function isManualQtyProductName(name: string): boolean {
-  return /t[úu]i/i.test(name) || /(^|\s)t[ấa]m(\s|$)/i.test(name);
+  return /t[úu]i/i.test(name) || /(^|\s)t[ấa]m(\s|$)/i.test(name) || /b[ăa]ng\s*(keo|d[íi]nh)/i.test(name);
 }
 
 type SavedProductSummaryRow = {
@@ -5524,7 +5524,7 @@ export function WarehouseSlipPanel({
                 className="ml-auto hidden h-8 items-center gap-1 rounded-lg border border-[#ef1b2d] bg-white px-2.5 text-[11px] font-extrabold text-[#ef1b2d] hover:bg-red-50 md:flex"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Thêm túi / tấm
+                Thêm túi / tấm / băng keo
               </button>
             ) : null}
             {(editSlipCode ? canEdit : canCreate) && !(showProductExportTabs && productExportView === 'lap-phieu') ? (
@@ -5679,7 +5679,7 @@ export function WarehouseSlipPanel({
                           value={bag.code}
                           onChange={code => setExtraBagLines(current => current.map((row, i) => (i === index ? { ...row, code } : row)))}
                           options={options}
-                          placeholder="Chọn mã túi / tấm"
+                          placeholder="Chọn mã túi / tấm / băng keo"
                           preferValueMatch
                           inputClassName={warehouseFieldClass}
                           desktopAutoFlip

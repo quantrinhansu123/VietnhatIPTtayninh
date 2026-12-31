@@ -8090,18 +8090,25 @@ async function saveWarehouseSlipToKho(
 
 /**
  * Phiếu xuất kho thành phẩm có thể lẫn mã NVL/vật tư (vd túi VT-TUI03 trên lệnh xuất hàng).
- * Mã nằm trong kho_nvl mà không có trong san_pham → tách sang phiếu xuất kho NVL `<mã phiếu>-NVL`.
+ * Mã nằm trong kho_nvl mà không có trong san_pham, hoặc SP tính chất băng keo / băng dính
+ * → tách sang phiếu xuất kho NVL `<mã phiếu>-NVL`.
  */
 async function splitNvlItemsFromProductExport<T extends { code: string }>(items: T[]) {
   const codes = [...new Set(items.map(item => String(item.code || '').trim()).filter(Boolean))];
   if (!supabase || !codes.length) return { productItems: items, nvlItems: [] as T[], nvlKho: null as string | null };
   const [nvlRes, productRes] = await Promise.all([
     supabase.from(SUPABASE_MATERIALS_TABLE).select('ma_npl, ten_kho').in('ma_npl', codes),
-    supabase.from(SUPABASE_PRODUCTS_TABLE).select('ma_sp').in('ma_sp', codes)
+    supabase.from(SUPABASE_PRODUCTS_TABLE).select('ma_sp, tinh_chat').in('ma_sp', codes)
   ]);
   if (nvlRes.error || productRes.error) return { productItems: items, nvlItems: [] as T[], nvlKho: null as string | null };
-  const productKeys = new Set((productRes.data || []).map(row => normalizeWarehouseMovementCode(row.ma_sp)));
+  const isTape = (value: unknown) => /b[ăa]ng\s*(keo|d[íi]nh)/i.test(String(value || '').normalize('NFC'));
+  const productKeys = new Set(
+    (productRes.data || []).filter(row => !isTape(row.tinh_chat)).map(row => normalizeWarehouseMovementCode(row.ma_sp))
+  );
   const nvlKhoByKey = new Map<string, string>();
+  for (const row of productRes.data || []) {
+    if (isTape(row.tinh_chat)) nvlKhoByKey.set(normalizeWarehouseMovementCode(row.ma_sp), '');
+  }
   for (const row of nvlRes.data || []) {
     const key = normalizeWarehouseMovementCode(row.ma_npl);
     if (!productKeys.has(key)) nvlKhoByKey.set(key, String(row.ten_kho || '').trim());

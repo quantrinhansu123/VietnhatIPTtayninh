@@ -390,6 +390,7 @@ export function buildBbMachineReportSnapshot(input: {
 
   /** Tiêu hao NVL = công thức phiếu in (nhập TP + lỗi + chênh lệch) — tab + in cùng số. */
   const thucDungRowsBuilt = buildBbTieuHaoNvlThucDungRows({
+    machineNvlReports: input.machineNvlReports,
     orderGroups,
     products: input.products,
     materials: input.materials,

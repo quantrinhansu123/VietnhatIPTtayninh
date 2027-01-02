@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   ClipboardList,
   Loader2,
   Plus,
@@ -226,7 +225,7 @@ export function TraKhoNvlPanel({
   const [records, setRecords] = useState<TraKhoNvlHeader[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [chotting, setChotting] = useState(false);
+  const [saveKey, setSaveKey] = useState('');
   const [query, setQuery] = useState('');
   const [fromDate, setFromDate] = useState(localIsoDateToday());
   const [toDate, setToDate] = useState(localIsoDateToday());
@@ -439,6 +438,7 @@ export function TraKhoNvlPanel({
   };
 
   const openCreate = () => {
+    setSaveKey(crypto.randomUUID());
     const nextNgay = hubShared?.ngay || localIsoDateToday();
     const nextCa = hubShared?.ca || '';
     const nextMay = hubShared?.machineRef || '';
@@ -556,6 +556,7 @@ export function TraKhoNvlPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ma_phieu: editingMaPhieu || undefined,
+          request_id: editingMaPhieu ? undefined : saveKey,
           ngay,
           ca,
           may,
@@ -570,58 +571,13 @@ export function TraKhoNvlPanel({
       if (!res.ok) throw new Error(readApiErrorMessage(res, data, 'Không lưu được phiếu trả kho.'));
       const savedMa = String(data?.header?.ma_phieu || editingMaPhieu || '');
       showAppToast(savedMa ? `Đã lưu phiếu ${savedMa}.` : 'Đã lưu phiếu trả kho.');
-      setEditingMaPhieu(savedMa);
+      window.dispatchEvent(new Event('tra-kho-nvl-saved'));
+      resetForm();
       await loadRecords();
     } catch (err: unknown) {
       showAppToast(err instanceof Error ? err.message : 'Không lưu được phiếu trả kho.', 'error');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleChot = async (maPhieu: string) => {
-    if (!canEdit && !canCreate) {
-      showAppToast('Bạn không có quyền chốt phiếu trả kho.', 'error');
-      return;
-    }
-    if (!window.confirm(`Chốt phiếu ${maPhieu}?\nSẽ tạo phiếu nhập kho NVL và tăng tồn.`)) return;
-    setChotting(true);
-    try {
-      if (showForm && editingMaPhieu === maPhieu) {
-        const payloadLines = buildPayloadLines();
-        const saveRes = await fetch('/api/tra-kho-nvl', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ma_phieu: maPhieu,
-            ngay,
-            ca,
-            may,
-            ten_kho: tenKho,
-            nguoi_lap: currentUser?.name || '',
-            ghi_chu: ghiChu,
-            ly_do: 'Trả kho NVL',
-            lines: payloadLines
-          })
-        });
-        const saveData = await saveRes.json().catch(() => ({}));
-        if (!saveRes.ok) {
-          throw new Error(readApiErrorMessage(saveRes, saveData, 'Không lưu được trước khi chốt.'));
-        }
-      }
-      const res = await fetch(`/api/tra-kho-nvl/${encodeURIComponent(maPhieu)}/chot`, {
-        method: 'POST'
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(readApiErrorMessage(res, data, 'Không chốt được phiếu trả kho.'));
-      const pn = String(data?.ma_phieu_nhap || data?.header?.ma_phieu_nhap || '');
-      showAppToast(pn ? `Đã chốt — phiếu nhập ${pn}.` : 'Đã chốt phiếu trả kho.');
-      resetForm();
-      await loadRecords();
-    } catch (err: unknown) {
-      showAppToast(err instanceof Error ? err.message : 'Không chốt được phiếu trả kho.', 'error');
-    } finally {
-      setChotting(false);
     }
   };
 
@@ -653,7 +609,7 @@ export function TraKhoNvlPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="text-sm font-black text-zinc-900 sm:text-base">Trả kho NVL</h1>
-          <p className="text-[10px] font-semibold text-zinc-500">Trả NVL về kho · chốt tăng tồn</p>
+          <p className="text-[10px] font-semibold text-zinc-500">Lưu phiếu để nhập lại kho và trừ tồn cuối ca</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -695,7 +651,7 @@ export function TraKhoNvlPanel({
           onChange={value =>
             setStatusFilter(value === 'chua_chot' || value === 'da_chot' ? value : 'all')
           }
-          formatOption={value => (value === 'da_chot' ? 'Đã chốt' : 'Chưa chốt')}
+          formatOption={value => (value === 'da_chot' ? 'Đã lưu' : 'Bản nháp')}
           searchable={false}
         />
         <TableSearchInput value={query} onChange={setQuery} placeholder="Tìm mã phiếu, ca, máy..." />
@@ -897,27 +853,16 @@ export function TraKhoNvlPanel({
                 <button
                   type="button"
                   onClick={() => void handleSave()}
-                  disabled={saving || chotting}
+                  disabled={saving}
                   className="inline-flex h-10 items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-sky-900 hover:bg-sky-100 disabled:opacity-60"
                 >
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  Lưu nháp
+                  Lưu phiếu
                 </button>
-                {editingMaPhieu ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleChot(editingMaPhieu)}
-                    disabled={saving || chotting}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl bg-emerald-600 px-3 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    {chotting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                    Chốt phiếu
-                  </button>
-                ) : null}
               </div>
             </div>
           ) : (
-            <p className="text-xs font-semibold text-emerald-800">Phiếu đã chốt — chỉ xem.</p>
+            <p className="text-xs font-semibold text-emerald-800">Phiếu đã lưu — chỉ xem.</p>
           )}
           <p className="text-[11px] font-semibold text-zinc-500">
             Người lập: {currentUser?.name || 'Không rõ'} · Lý do: Trả kho NVL
@@ -970,7 +915,7 @@ export function TraKhoNvlPanel({
                           : 'border-amber-200 bg-amber-50 text-amber-900'
                       }`}
                     >
-                      {daChot ? 'Đã chốt' : 'Chưa chốt'}
+                      {daChot ? 'Đã lưu' : 'Bản nháp'}
                     </span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-zinc-700">
@@ -989,14 +934,6 @@ export function TraKhoNvlPanel({
                             className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-bold text-zinc-700 hover:bg-zinc-50"
                           >
                             Sửa
-                          </button>
-                          <button
-                            type="button"
-                            disabled={chotting}
-                            onClick={() => void handleChot(row.ma_phieu)}
-                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-60"
-                          >
-                            Chốt
                           </button>
                           {canDelete ? (
                             <button
@@ -1028,7 +965,7 @@ export function TraKhoNvlPanel({
 
       {!loading && filtered.length > 0 ? (
         <p className="text-xs font-semibold text-zinc-500">
-          {formatNumber(filtered.length, 0)} phiếu · {formatNumber(filtered.filter(r => r.status === 'da_chot').length, 0)} đã chốt
+          {formatNumber(filtered.length, 0)} phiếu · {formatNumber(filtered.filter(r => r.status === 'da_chot').length, 0)} đã lưu
         </p>
       ) : null}
     </div>

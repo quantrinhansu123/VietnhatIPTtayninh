@@ -20883,7 +20883,7 @@ export function createApp() {
     const now = new Date();
     const date = now.toISOString().slice(0, 10).replace(/-/g, '');
     const time = now.toISOString().slice(11, 19).replace(/:/g, '');
-    return `TK-NVL-${date}-${time}`;
+    return `TK-NVL-${date}-${time}-${crypto.randomBytes(3).toString('hex')}`;
   };
 
   const parseTraKhoNvlLines = (raw: unknown) => {
@@ -20930,6 +20930,28 @@ export function createApp() {
     if (insertError) throw new Error(`Không lưu được dòng trả kho. ${insertError.message}`);
   };
 
+  async function readTraKhoLines(db: NonNullable<typeof supabase>, codes: string[]) {
+    const byPhieu = new Map<string, any[]>();
+    for (let i = 0; i < codes.length; i += 100) {
+      for (let offset = 0; ; offset += 1000) {
+        const { data: rows, error: lineError } = await db
+          .from(SUPABASE_TRA_KHO_NVL_DONG_TABLE)
+          .select('id, ma_phieu, ma_npl, ten_npl, don_vi, so_luong')
+          .in('ma_phieu', codes.slice(i, i + 100))
+          .order('id')
+          .range(offset, offset + 999);
+        if (lineError) throw new Error(lineError.message);
+        for (const row of rows || []) {
+          const list = byPhieu.get(row.ma_phieu);
+          if (list) list.push(row);
+          else byPhieu.set(row.ma_phieu, [row]);
+        }
+        if (!rows || rows.length < 1000) break;
+      }
+    }
+    return byPhieu;
+  }
+
   app.get('/api/tra-kho-nvl', async (req, res) => {
     if (!supabase) {
       return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
@@ -20958,25 +20980,7 @@ export function createApp() {
       }
       let records: any[] = Array.isArray(data) ? data : [];
       if (String(req.query.lines || '') === '1') {
-        const byPhieu = new Map<string, any[]>();
-        const codes = records.map(row => row.ma_phieu);
-        for (let i = 0; i < codes.length; i += 100) {
-          for (let offset = 0; ; offset += 1000) {
-            const { data: rows, error: lineError } = await supabase
-              .from(SUPABASE_TRA_KHO_NVL_DONG_TABLE)
-              .select('id, ma_phieu, ma_npl, so_luong')
-              .in('ma_phieu', codes.slice(i, i + 100))
-              .order('id')
-              .range(offset, offset + 999);
-            if (lineError) return res.status(500).json({ error: lineError.message });
-            for (const row of rows || []) {
-              const list = byPhieu.get(row.ma_phieu);
-              if (list) list.push(row);
-              else byPhieu.set(row.ma_phieu, [row]);
-            }
-            if (!rows || rows.length < 1000) break;
-          }
-        }
+        const byPhieu = await readTraKhoLines(supabase, records.map(row => row.ma_phieu));
         records = records.map(row => ({ ...row, lines: byPhieu.get(row.ma_phieu) || [] }));
       }
       return res.json({ records, total: records.length, table: SUPABASE_TRA_KHO_NVL_TABLE });
@@ -21011,29 +21015,42 @@ export function createApp() {
     }
   });
 
+  const savingTraKho = new Set<string>();
   app.post('/api/tra-kho-nvl', async (req, res) => {
     if (!supabase) {
       return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
     }
+    let lockedCode = '';
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const lines = parseTraKhoNvlLines(body.lines ?? body.items ?? body.dong);
       const existingMaPhieu = String(body.ma_phieu ?? body.maPhieu ?? '').trim();
-      const maPhieu = existingMaPhieu || newTraKhoNvlMaPhieu();
+      const requestId = String(body.request_id || '');
+      const retryCode = /^[0-9a-f-]{36}$/i.test(requestId) ? 'TK-NVL-' + requestId : '';
+      const maPhieu = existingMaPhieu || retryCode || newTraKhoNvlMaPhieu();
+      if (!String(body.ca || '').trim() || !String(body.may || '').trim()) {
+        return res.status(400).json({ error: 'Chọn ca và máy để trừ tồn cuối ca.' });
+      }
+      if (savingTraKho.has(maPhieu)) {
+        return res.status(409).json({ error: 'Phiếu đang được lưu.' });
+      }
+      savingTraKho.add(maPhieu);
+      lockedCode = maPhieu;
       const optionalText = (value: unknown) => String(value ?? '').trim() || null;
       const ngay =
         optionalText(body.ngay) ||
         new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
 
-      if (existingMaPhieu) {
+      if (existingMaPhieu || retryCode) {
         const { data: existing, error: existingError } = await supabase
           .from(SUPABASE_TRA_KHO_NVL_TABLE)
           .select('ma_phieu, status')
-          .eq('ma_phieu', existingMaPhieu)
+          .eq('ma_phieu', maPhieu)
           .maybeSingle();
         if (existingError) return res.status(500).json({ error: existingError.message });
-        if (!existing) return res.status(404).json({ error: 'Không tìm thấy phiếu để cập nhật.' });
-        if (String(existing.status) === 'da_chot') {
+        if (!existing && existingMaPhieu) return res.status(404).json({ error: 'Không tìm thấy phiếu để cập nhật.' });
+        if (existing?.status === 'da_chot') {
+          if (retryCode && !existingMaPhieu) return res.json({ success: true, header: existing });
           return res.status(400).json({ error: 'Phiếu đã chốt — không sửa được.' });
         }
       }
@@ -21051,11 +21068,9 @@ export function createApp() {
         updated_at: new Date().toISOString()
       };
 
-      const { data: header, error } = await supabase
+      const { error } = await supabase
         .from(SUPABASE_TRA_KHO_NVL_TABLE)
-        .upsert(headerPayload, { onConflict: 'ma_phieu' })
-        .select('*')
-        .single();
+        .upsert(headerPayload, { onConflict: 'ma_phieu' });
       if (error) {
         return res.status(500).json({
           error: error.message || 'Không lưu được phiếu trả kho. Hãy chạy supabase-tra-kho-nvl.sql.'
@@ -21063,19 +21078,15 @@ export function createApp() {
       }
 
       await replaceTraKhoNvlDong(supabase, maPhieu, lines);
-      const { data: savedLines } = await supabase
-        .from(SUPABASE_TRA_KHO_NVL_DONG_TABLE)
-        .select('*')
-        .eq('ma_phieu', maPhieu)
-        .order('created_at', { ascending: true });
-
-      return res.json({ success: true, header, lines: savedLines || [] });
+      return await postTraKhoToWarehouse(maPhieu, res);
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi lưu phiếu trả kho NVL.' });
+    } finally {
+      if (lockedCode) savingTraKho.delete(lockedCode);
     }
   });
 
-  app.post('/api/tra-kho-nvl/:ma_phieu/chot', async (req, res) => {
+  async function postTraKhoToWarehouse(maPhieu: string, res: express.Response) {
     if (!supabase) {
       return res.status(503).json({ error: 'Supabase chưa được cấu hình.' });
     }
@@ -21084,7 +21095,6 @@ export function createApp() {
         error: `Chưa cấu hình DB kho. Cần SUPABASE_KHO_URL / SUPABASE_KHO_KEY (label ${SUPABASE_KHO_DB_LABEL}).`
       });
     }
-    const maPhieu = String(req.params.ma_phieu || '').trim();
     if (!maPhieu) return res.status(400).json({ error: 'Thiếu mã phiếu.' });
 
     try {
@@ -21118,7 +21128,7 @@ export function createApp() {
 
       const maPhieuNhap =
         String(header.ma_phieu_nhap || '').trim() ||
-        `PN-TKNVL-${String(header.ngay || '').replace(/-/g, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        'PN-' + maPhieu;
 
       const optionalText = (value: unknown) => String(value ?? '').trim() || null;
       const headerPayload: Record<string, unknown> = {
@@ -21248,6 +21258,17 @@ export function createApp() {
       });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Lỗi khi chốt phiếu trả kho NVL.' });
+    }
+  }
+
+  app.post('/api/tra-kho-nvl/:ma_phieu/chot', async (req, res) => {
+    const code = String(req.params.ma_phieu || '').trim();
+    if (savingTraKho.has(code)) return res.status(409).json({ error: 'Phiếu đang được xử lý.' });
+    savingTraKho.add(code);
+    try {
+      return await postTraKhoToWarehouse(code, res);
+    } finally {
+      savingTraKho.delete(code);
     }
   });
 
@@ -22992,6 +23013,57 @@ export function createApp() {
     }
   });
 
+  async function applyReturnsToClosingReports(reports: any[]) {
+    if (!reports.length) return reports;
+    if (!supabase) throw new Error('Chưa cấu hình DB phiếu trả kho.');
+    const days = [...new Set(reports.map(row => row.ngay))];
+    const slips: any[] = [];
+    for (let i = 0; i < days.length; i += 60) {
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await supabase.from(SUPABASE_TRA_KHO_NVL_TABLE)
+          .select('ma_phieu, ngay, ca, may').eq('status', 'da_chot')
+          .in('ngay', days.slice(i, i + 60)).order('ma_phieu').range(offset, offset + 999);
+        if (error) throw new Error(error.message);
+        slips.push(...(data || []));
+        if (!data || data.length < 1000) break;
+      }
+    }
+    const lines = await readTraKhoLines(supabase, slips.map(slip => slip.ma_phieu));
+    const norm = (value: unknown) => String(value || '').trim().toUpperCase();
+    for (const report of reports) {
+      const machines = [report.ma_may, report.ten_may, [report.ma_may, report.ten_may].filter(Boolean).join(' · ')].map(norm);
+      const returned = new Map<string, number>();
+      const returnLines = [];
+      for (const slip of slips) {
+        if (slip.ngay !== report.ngay || norm(slip.ca) !== norm(report.ca) || !machines.includes(norm(slip.may))) continue;
+        for (const line of lines.get(slip.ma_phieu) || []) {
+          returnLines.push(line);
+          const code = normalizeProductCodeKey(line.ma_npl);
+          returned.set(code, (returned.get(code) || 0) + Number(line.so_luong));
+        }
+      }
+      report.tra_kho = returnLines;
+      if (parseMachineNvlReportKind(report.loai_bao_cao) !== 'cuoi_ca' || !returned.size || !Array.isArray(report.chi_tiet)) continue;
+      report.chi_tiet = report.chi_tiet.map((line: any) => {
+        const code = normalizeProductCodeKey(line.ma_nvl || line.ma_npl);
+        const gross = Number(line.so_luong_ton ?? line.so_luong ?? 0);
+        const deduction = Math.min(returned.get(code) || 0, gross);
+        if (!(deduction > 0)) return line;
+        returned.set(code, (returned.get(code) || 0) - deduction);
+        // Phiếu trả chỉ ghi mã NVL và tổng SL, không xác định vị trí lấy ra.
+        return {
+          ...line, kiem_ke_truoc_tra: line,
+          so_luong_trong_may: null, so_luong_trong_bon_tron: null,
+          so_luong_nl_chua_tron: null, so_luong_ton_ngoai: null,
+          so_luong_ton: Number((gross - deduction).toFixed(6))
+        };
+      });
+      report.tong_so_luong_ton = Number(report.chi_tiet.reduce((sum: number, line: any) =>
+        sum + Number(line.so_luong_ton ?? line.so_luong ?? 0), 0).toFixed(6));
+    }
+    return reports;
+  }
+
   app.get('/api/bao-cao-may-nvl-ton', async (req, res) => {
     const db = getMachineNvlDb();
     if (!db) {
@@ -23031,7 +23103,7 @@ export function createApp() {
         return res.status(500).json({ error: machineNvlReportWriteError(error) });
       }
 
-      return res.json({ reports: data || [], total: data?.length || 0 });
+      return res.json({ reports: await applyReturnsToClosingReports(data || []), total: data?.length || 0 });
     } catch (err: any) {
       return res.status(500).json({ error: err.message || 'Lỗi khi tải báo cáo NVL tồn theo máy.' });
     }

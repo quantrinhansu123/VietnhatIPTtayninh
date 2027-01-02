@@ -13,6 +13,7 @@ import {
   type ReportListsHubFilters
 } from './ReportListsSharedFilters';
 import ReportListsPrintActions from './ReportListsPrintActions';
+const TraKhoHubTab = lazy(() => import('./TraKhoHubTab'));
 
 const ProductionOrdersPanel = lazy(() => import('../lenh-sx').then(m => ({ default: m.ProductionOrdersPanel })));
 const NhatKyCongViecPanel = lazy(() => import('../nhat-ky-cong-viec').then(m => ({ default: m.NhatKyCongViecPanel })));
@@ -45,6 +46,7 @@ export type ReportListsHubTabId =
 type HubMenuItem = Omit<MenuCardConfig, 'tab'> & { tab: ReportListsHubTabId };
 
 function shortTabLabel(item: HubMenuItem) {
+  if (item.tab === 'tra-kho-nvl') return item.title;
   // Giữ nguyên nhãn «Báo cáo CP» / «Báo cáo» — không cắt hết thành trống hoặc chỉ «CP» khó đọc.
   if (/^Báo cáo(\s+CP)?$/i.test(item.title.trim())) return item.title.trim();
   const stripped = item.title
@@ -374,6 +376,10 @@ export function ReportListsHub({
                 else onNavigate('machine-nvl-report');
               }}
             />
+          </KeepAliveSlot>
+
+          <KeepAliveSlot tabId="tra-kho-nvl" activeTab={activeHubTab} mountedTabs={mountedTabs}>
+            <TraKhoHubTab filters={appliedFilters} />
           </KeepAliveSlot>
 
           <KeepAliveSlot tabId="material-request-list" activeTab={activeHubTab} mountedTabs={mountedTabs}>

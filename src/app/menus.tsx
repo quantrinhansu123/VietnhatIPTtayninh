@@ -207,7 +207,7 @@ export const REPORT_FORM_MENU_ITEMS: MenuCardConfig[] = [
   },
   {
     title: 'Trả kho NVL',
-    desc: 'Lập phiếu trả nguyên vật liệu từ sản xuất về kho và chốt tăng tồn.',
+    desc: 'Lưu phiếu để nhập lại kho và trừ số trả vào tồn cuối ca của máy.',
     icon: PackageMinus,
     tab: 'tra-kho-nvl'
   }
@@ -268,7 +268,7 @@ export const FACILITY_MENU_ITEMS: MenuCardConfig[] = [
   },
   {
     title: 'Trả kho NVL',
-    desc: 'Lập phiếu trả nguyên vật liệu từ sản xuất về kho và chốt tăng tồn.',
+    desc: 'Lưu phiếu để nhập lại kho và trừ số trả vào tồn cuối ca của máy.',
     icon: PackageMinus,
     icon3d: warehouseSlip3d,
     tab: 'tra-kho-nvl'
@@ -309,6 +309,12 @@ export const REPORT_LIST_MENU_ITEMS: MenuCardConfig[] = [
     icon: Boxes,
     icon3d: cardIndex3d,
     tab: 'machine-nvl-report-list'
+  },
+  {
+    title: 'Phiếu trả kho',
+    desc: 'Xem phiếu trả kho NVL đã lưu theo ngày, ca và máy.',
+    icon: ClipboardList,
+    tab: 'tra-kho-nvl'
   },
   {
     title: 'Danh sách phiếu nhận NVL',
@@ -702,7 +708,7 @@ export const FACTORY_KHO_MENU_ITEMS: MenuCardConfig[] = [
   },
   {
     title: 'Trả kho NVL',
-    desc: 'Lập phiếu trả nguyên vật liệu từ sản xuất về kho và chốt tăng tồn.',
+    desc: 'Lưu phiếu để nhập lại kho và trừ số trả vào tồn cuối ca của máy.',
     icon: PackageMinus,
     icon3d: warehouseSlip3d,
     tab: 'tra-kho-nvl'

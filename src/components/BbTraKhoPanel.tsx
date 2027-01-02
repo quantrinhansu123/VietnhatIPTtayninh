@@ -20,7 +20,7 @@ function machineMatches(
 const fmtQty = (n: number) =>
   n.toLocaleString('vi-VN', { maximumFractionDigits: 4 });
 
-/** Tab «Trả kho»: các phiếu Trả kho NVL đã chốt theo bộ lọc ngày · ca · máy của báo cáo. */
+/** Tab «Trả kho»: các phiếu Trả kho NVL đã lưu theo bộ lọc ngày · ca · máy của báo cáo. */
 export function BbTraKhoPanel({
   slips,
   error,
@@ -28,7 +28,9 @@ export function BbTraKhoPanel({
   dateTo,
   shiftFilter,
   machineFilter,
-  selectedMachine
+  selectedMachine,
+  onPost,
+  posting
 }: {
   slips: TraKhoSlip[];
   error: string;
@@ -37,6 +39,8 @@ export function BbTraKhoPanel({
   shiftFilter: string;
   machineFilter: string;
   selectedMachine?: { code?: string; name?: string } | null;
+  onPost?: (code: string) => void;
+  posting: string;
 }) {
   const rows = useMemo(() => {
     return slips
@@ -57,8 +61,7 @@ export function BbTraKhoPanel({
   return (
     <div>
       <p className="border-b border-zinc-100 bg-amber-50/60 px-4 py-2.5 text-xs font-semibold text-amber-900">
-        Phiếu <b>Trả kho NVL đã chốt</b>. Phần trả về kho được <b>trừ khỏi tồn đầu ca kế tiếp</b> của cùng máy, vì
-        máy đã trả hết nên đầu ca sau không còn số đó (tránh tính trùng với phiếu xuất kho cấp lại).
+        Số lượng trả được trừ vào tồn cuối ca của cùng ngày, ca, máy và mã NVL khi lưu phiếu.
       </p>
       {error ? (
         <p className="border-b border-rose-100 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700">{error}</p>
@@ -74,13 +77,14 @@ export function BbTraKhoPanel({
             <th className="px-3.5 py-3.5 font-semibold">Tên NVL</th>
             <th className="px-3.5 py-3.5 text-right font-semibold">SL trả</th>
             <th className="px-3.5 py-3.5 font-semibold">ĐVT</th>
+            <th className="px-3.5 py-3.5 font-semibold">Trạng thái</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100">
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={8} className="px-3 py-10 text-center font-bold text-zinc-400">
-                Không có phiếu trả kho đã chốt trong bộ lọc này.
+              <td colSpan={9} className="px-3 py-10 text-center font-bold text-zinc-400">
+                Không có phiếu trả kho trong bộ lọc này.
               </td>
             </tr>
           ) : (
@@ -94,6 +98,14 @@ export function BbTraKhoPanel({
                 <td className="px-3.5 py-2.5 text-zinc-700">{line.tenNvl || '—'}</td>
                 <td className="px-3.5 py-2.5 text-right font-mono font-bold text-zinc-900">{fmtQty(line.soLuong)}</td>
                 <td className="px-3.5 py-2.5 text-zinc-600">{line.donVi || '—'}</td>
+                <td className="px-3.5 py-2.5 whitespace-nowrap">
+                  {first && (slip.status === 'chua_chot' && onPost ? (
+                    <button type="button" disabled={Boolean(posting)} onClick={() => onPost(slip.maPhieu)}
+                      className="rounded-lg bg-emerald-700 px-3 py-1 font-semibold text-white disabled:opacity-50">
+                      {posting === slip.maPhieu ? 'Đang chốt…' : 'Chốt'}
+                    </button>
+                  ) : slip.status === 'da_chot' ? 'Đã chốt' : 'Chưa chốt')}
+                </td>
               </tr>
             ))
           )}

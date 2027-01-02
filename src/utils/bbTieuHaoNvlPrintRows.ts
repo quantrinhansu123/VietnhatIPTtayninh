@@ -703,7 +703,8 @@ function toThucDungRow(
   returnedKg: number
 ): BbThucDungLineRow {
   const plastic = isPlasticNvl(row);
-  const weightKg = round4(computeMaterialUsageKg(row.exportKg, row.openingKg, row.closingKg + returnedKg));
+  const closingKg = row.closingKg + returnedKg;
+  const weightKg = round4(computeMaterialUsageKg(row.exportKg, row.openingKg, closingKg));
   const finishedKg = round4(row.finishedKg);
   const damagedKg = round4(row.damagedKg);
   const finishedAndDamaged = round4(finishedKg + damagedKg);
@@ -730,8 +731,8 @@ function toThucDungRow(
     directTonDauKg: round4(row.openingKg),
     tonDauFromNnsTron: false,
     nnsTronTonDauKg: null,
-    tonCuoiKg: round4(row.closingKg),
-    directTonCuoiKg: round4(row.closingKg),
+    tonCuoiKg: round4(closingKg),
+    directTonCuoiKg: round4(closingKg),
     tonCuoiFromNnsTron: false,
     nnsTronTonCuoiKg: null,
     tiLeThucTeSourceNgay: order.ngay,
@@ -805,12 +806,21 @@ export function buildBbTieuHaoNvlThucDungRows(input: {
     );
     // Both reports carry the same returns. Read them from one report only.
     const returned = new Map<string, number>();
-    for (const line of reports.find(report => report.traKho?.length)?.traKho || []) {
+    for (const line of (reports.some(report => report.reportKind === 'cuoi_ca') ? [] : reports.find(report => report.traKho?.length)?.traKho) || []) {
       const code = normalizeProductCodeKey(line.ma_npl);
       const factor = String(line.don_vi).trim().toLowerCase() === 'kg'
         ? 1 : findMaterialTongKgPerUnit(line.ma_npl, catalog);
       if (factor && Number(line.so_luong) > 0) {
         returned.set(code, (returned.get(code) || 0) + Number(line.so_luong) * factor);
+      }
+    }
+    const mixedReturnedKg = returned.get('NHUA-TRON') || 0;
+    const mixedRows = materialRows.filter(row => isPlasticNvl(row) && (row.actualPercent ?? 0) > 0);
+    const percentTotal = mixedRows.reduce((sum, row) => sum + (row.actualPercent ?? 0), 0);
+    if (mixedReturnedKg > 0 && percentTotal > 0) {
+      for (const row of mixedRows) {
+        const shareKg = mixedReturnedKg * (row.actualPercent ?? 0) / percentTotal;
+        returned.set(row.key, (returned.get(row.key) || 0) + shareKg);
       }
     }
     for (const row of materialRows) {

@@ -1,3 +1,4 @@
+import type { MachineNvlSavedReport } from './machineNvlReports';
 /**
  * Builder tiêu hao NVL khớp phiếu in BB (mục 3.1 / 3.2).
  * Nguồn sự thật cho tab `bao_cao_tieu_hao_nvl` và phiếu in (chỉ mirror).
@@ -698,10 +699,11 @@ function buildMaterialRowsForOrder(input: {
 function toThucDungRow(
   order: BbProductionOrderGroup,
   row: MaterialBuildRow,
-  shiftLabel: string
+  shiftLabel: string,
+  returnedKg: number
 ): BbThucDungLineRow {
   const plastic = isPlasticNvl(row);
-  const weightKg = round4(computeMaterialUsageKg(row.exportKg, row.openingKg, row.closingKg));
+  const weightKg = round4(computeMaterialUsageKg(row.exportKg, row.openingKg, row.closingKg + returnedKg));
   const finishedKg = round4(row.finishedKg);
   const damagedKg = round4(row.damagedKg);
   const finishedAndDamaged = round4(finishedKg + damagedKg);
@@ -758,6 +760,7 @@ function toThucDungRow(
 
 /** Build dòng tiêu hao NVL (công thức phiếu in) cho snapshot / tab / in. */
 export function buildBbTieuHaoNvlThucDungRows(input: {
+  machineNvlReports?: MachineNvlSavedReport[];
   orderGroups: BbProductionOrderGroup[];
   products: ProductRow[];
   materials: MaterialRow[];
@@ -776,6 +779,7 @@ export function buildBbTieuHaoNvlThucDungRows(input: {
 }): BbThucDungLineRow[] {
   const lookupSettings = (input.shiftSettings || []) as ProductionOrderLookupSetting[];
   const rows: BbThucDungLineRow[] = [];
+  const catalog = input.materials.map(mapMaterialToWeightCatalogItem);
   for (const order of input.orderGroups) {
     const shiftLabel = formatProductionOrderShiftLabel(order.shift, lookupSettings);
     const materialRows = buildMaterialRowsForOrder({
@@ -794,8 +798,23 @@ export function buildBbTieuHaoNvlThucDungRows(input: {
       selectedMachineName: input.selectedMachine?.name,
       shiftSettings: input.shiftSettings
     });
+    const machine = normalizeProductCodeKey(order.machine);
+    const reports = (input.machineNvlReports || []).filter(report =>
+      report.ngay === order.ngay && shiftNamesMatch(report.ca, order.shift) &&
+      [report.maMay, report.tenMay].some(value => normalizeProductCodeKey(value) === machine)
+    );
+    // Both reports carry the same returns. Read them from one report only.
+    const returned = new Map<string, number>();
+    for (const line of reports.find(report => report.traKho?.length)?.traKho || []) {
+      const code = normalizeProductCodeKey(line.ma_npl);
+      const factor = String(line.don_vi).trim().toLowerCase() === 'kg'
+        ? 1 : findMaterialTongKgPerUnit(line.ma_npl, catalog);
+      if (factor && Number(line.so_luong) > 0) {
+        returned.set(code, (returned.get(code) || 0) + Number(line.so_luong) * factor);
+      }
+    }
     for (const row of materialRows) {
-      rows.push(toThucDungRow(order, row, shiftLabel || order.shiftLabel || order.shift));
+      rows.push(toThucDungRow(order, row, shiftLabel || order.shiftLabel || order.shift, returned.get(row.key) || 0));
     }
   }
   return rows.sort((a, b) => {

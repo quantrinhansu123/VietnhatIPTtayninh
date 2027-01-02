@@ -76,6 +76,7 @@ export function splitMachineNvlLinesByMaterialGroup<
 }
 
 export type MachineNvlSavedLine = {
+  kiemKeTruocTra?: MachineNvlSavedLine;
   stt: number;
   maNvl: string;
   tenNvl: string;
@@ -98,6 +99,7 @@ export type MachineNvlSavedLine = {
 };
 
 export type MachineNvlSavedReport = {
+  traKho?: { ma_npl: string; don_vi: string; so_luong: number }[];
   id: string;
   ngay: string;
   ca: string;
@@ -130,7 +132,7 @@ export function normalizeMachineNvlReports(data: unknown): MachineNvlSavedReport
       const record = item as Record<string, unknown>;
       const rawLines = Array.isArray(record.chi_tiet) ? record.chi_tiet : [];
       const lines = rawLines
-        .map((line, index): MachineNvlSavedLine | null => {
+        .map(function normalizeLine(line, index): MachineNvlSavedLine | null {
           if (!line || typeof line !== 'object') return null;
           const detail = line as Record<string, unknown>;
           let maNvl = String(detail.ma_nvl ?? detail.ma_npl ?? detail.code ?? '').trim();
@@ -183,6 +185,7 @@ export function normalizeMachineNvlReports(data: unknown): MachineNvlSavedReport
               ? null
               : Number(String(unitWeightRaw).replace(',', '.'));
           return {
+            ...(detail.kiem_ke_truoc_tra ? { kiemKeTruocTra: normalizeLine(detail.kiem_ke_truoc_tra, index) ?? undefined } : {}),
             stt: Number(detail.stt ?? index + 1) || index + 1,
             maNvl,
             tenNvl,
@@ -213,6 +216,7 @@ export function normalizeMachineNvlReports(data: unknown): MachineNvlSavedReport
         nhanSu: String(record.nhan_su ?? '').trim(),
         total: Number(record.tong_so_luong_ton ?? 0) || 0,
         note: String(record.ghi_chu ?? '').trim(),
+        traKho: Array.isArray(record.tra_kho) ? record.tra_kho : undefined,
         reportKind: normalizeMachineNvlReportKind(record.loai_bao_cao ?? record.loai ?? record.reportKind),
         lines,
         createdAt: String(record.created_at ?? '').trim(),
@@ -661,57 +665,6 @@ export type MachineNvlDiscrepancy = {
   diffs: MachineNvlDiscrepancyDiff[];
 };
 
-export type MachineNvlTraKho = {
-  ngay?: string | null;
-  ca?: string | null;
-  may?: string | null;
-  lines?: Array<{ ma_npl: string; so_luong: number | string }>;
-};
-
-/** Phiếu trả kho NVL đã chốt. Lỗi tải → [] (so sánh như khi chưa có phiếu trả). */
-export async function fetchMachineNvlTraKho(fromDate = '', toDate = ''): Promise<MachineNvlTraKho[]> {
-  const params = new URLSearchParams({ status: 'da_chot', lines: '1' });
-  if (fromDate) params.set('from', fromDate);
-  if (toDate) params.set('to', toDate);
-  try {
-    const res = await fetch(`/api/tra-kho-nvl?${params}`);
-    const data = await res.json();
-    return res.ok && Array.isArray(data?.records) ? data.records : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Tồn cuối ca trừ phần đã trả kho cùng ngày + ca + máy = tồn thực chuyển sang ca sau. */
-export function subtractTraKhoFromCuoiCa(
-  report: MachineNvlSavedReport,
-  traKho: MachineNvlTraKho[]
-): MachineNvlSavedReport {
-  const norm = (value: unknown) => String(value ?? '').trim().toLowerCase();
-  const machines = [report.maMay, report.tenMay].map(norm).filter(Boolean);
-  const returned = new Map<string, number>();
-  traKho.forEach(slip => {
-    if (String(slip.ngay || '').slice(0, 10) !== report.ngay.slice(0, 10)) return;
-    // So khớp đúng tên/mã máy: "BAO BÌ 1" không được dính "BAO BÌ 11".
-    if (norm(slip.ca) !== norm(report.ca) || !machines.includes(norm(slip.may))) return;
-    slip.lines?.forEach(line => {
-      const key = normalizeProductCodeKey(line.ma_npl);
-      if (key) returned.set(key, (returned.get(key) || 0) + (Number(line.so_luong) || 0));
-    });
-  });
-  if (returned.size === 0) return report;
-  return {
-    ...report,
-    lines: report.lines.map(line => {
-      const key = normalizeProductCodeKey(line.maNvl);
-      const taken = Math.min(returned.get(key) || 0, line.soLuongTon);
-      if (!(taken > 0)) return line;
-      returned.set(key, returned.get(key)! - taken);
-      return { ...line, soLuongTon: Math.round((line.soLuongTon - taken) * 1e6) / 1e6 };
-    })
-  };
-}
-
 /**
  * So khớp tồn đầu ca với tồn cuối ca của phiên gần nhất trước đó cùng máy (theo mã NVL).
  * Lệch quá ngưỡng (kể cả NVL có ở ca trước nhưng không được kê ở đầu ca này) → coi là chênh lệch.
@@ -723,8 +676,7 @@ export function subtractTraKhoFromCuoiCa(
  */
 export function computeMachineNvlDauCaDiscrepancy(
   report: MachineNvlSavedReport,
-  cuoiCaReports: MachineNvlSavedReport[],
-  traKho: MachineNvlTraKho[] = []
+  cuoiCaReports: MachineNvlSavedReport[]
 ): MachineNvlDiscrepancy | null {
   if (!report.createdAt) return null;
   const priorCuoiCaReports = cuoiCaReports.filter(
@@ -739,7 +691,7 @@ export function computeMachineNvlDauCaDiscrepancy(
     report.ca
   );
   if (!latest) return null;
-  const previous = subtractTraKhoFromCuoiCa(latest, traKho);
+  const previous = latest;
 
   const prevMap = new Map<string, { qty: number; name: string; unit: string }>();
   previous.lines.forEach(line => {

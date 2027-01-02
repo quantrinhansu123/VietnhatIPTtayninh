@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useTabAccess } from '../../app/useTabAccess';
 import { BbTraKhoPanel } from '../../components/BbTraKhoPanel';
 import { normalizeTraKhoSlips, type TraKhoSlip } from '../../utils/bbTraKhoTonDau';
 import type { ReportListsHubFilters } from './ReportListsSharedFilters';
 
-/** Tab «Trả kho» ở hub Xem báo cáo: phiếu Trả kho NVL đã chốt theo bộ lọc chung (ngày · ca · máy). */
 export default function TraKhoHubTab({ filters }: { filters: ReportListsHubFilters }) {
+  const { canCreate, canEdit } = useTabAccess('tra-kho-nvl');
+  const [posting, setPosting] = useState('');
   const [slips, setSlips] = useState<TraKhoSlip[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    const params = new URLSearchParams({ include_lines: '1', status: 'da_chot' });
+    const params = new URLSearchParams({ lines: '1' });
     if (filters.dateFrom) params.set('from', filters.dateFrom);
     if (filters.dateTo) params.set('to', filters.dateTo);
     setLoading(true);
@@ -34,6 +36,23 @@ export default function TraKhoHubTab({ filters }: { filters: ReportListsHubFilte
     };
   }, [filters.dateFrom, filters.dateTo]);
 
+  async function postSlip(code: string) {
+    if (posting || !window.confirm(`Chốt phiếu ${code} và ghi nhập lại kho?`)) return;
+    setPosting(code);
+    setError('');
+    try {
+      const res = await fetch(`/api/tra-kho-nvl/${encodeURIComponent(code)}/chot`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Không chốt được phiếu trả kho.');
+      setSlips(current => current.map(slip => slip.maPhieu === code ? { ...slip, status: 'da_chot' } : slip));
+      window.dispatchEvent(new Event('tra-kho-nvl-saved'));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không chốt được phiếu trả kho.');
+    } finally {
+      setPosting('');
+    }
+  }
+
   return (
     <div>
       {loading ? (
@@ -42,6 +61,8 @@ export default function TraKhoHubTab({ filters }: { filters: ReportListsHubFilte
         </div>
       ) : null}
       <BbTraKhoPanel
+        onPost={canCreate || canEdit ? postSlip : undefined}
+        posting={posting}
         slips={slips}
         error={error}
         dateFrom={filters.dateFrom || ''}

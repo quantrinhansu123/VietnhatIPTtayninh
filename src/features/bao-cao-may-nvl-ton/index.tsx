@@ -14,9 +14,6 @@ import {
 } from '../../components/MachineNvlPrintSheet';
 import {
   buildPreviousShiftQuantityMap,
-  fetchMachineNvlTraKho,
-  subtractTraKhoFromCuoiCa,
-  type MachineNvlTraKho,
   findDuplicateMachineNvlTonReport,
   findLatestPreviousCuoiCaReport,
   formatMachineNvlDuplicateSaveMessage,
@@ -505,6 +502,27 @@ export function MachineNvlReportPanel({
   };
 
   useEffect(() => {
+    let latest = 0;
+    const refresh = async () => {
+      const request = ++latest;
+      try {
+        const response = await fetch('/api/bao-cao-may-nvl-ton?limit=200&loai_bao_cao=cuoi_ca');
+        if (!response.ok) throw new Error('Không tải được tồn cuối ca.');
+        const reports = normalizeMachineNvlReports(await response.json());
+        if (request === latest) setCuoiCaReports(reports);
+      } catch {
+        if (request === latest) setMessage('Không tải được tồn cuối ca.');
+      }
+    };
+    void refresh();
+    window.addEventListener('tra-kho-nvl-saved', refresh);
+    return () => {
+      latest++;
+      window.removeEventListener('tra-kho-nvl-saved', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
     let alive = true;
 
     const applyJson = async (res: Response) => {
@@ -521,7 +539,7 @@ export function MachineNvlReportPanel({
       const materialsP = fetch('/api/kho-nvl?light=1').then(applyJson);
       const productionP = fetch('/api/lenh-sx?light=1').then(applyJson);
       const dauCaP = fetch('/api/bao-cao-may-nvl-ton?limit=100&loai_bao_cao=dau_ca').then(applyJson);
-      const cuoiCaP = fetch('/api/bao-cao-may-nvl-ton?limit=100&loai_bao_cao=cuoi_ca').then(applyJson);
+
 
       try {
         const [machineResult, settingsResult] = await Promise.all([machinesP, settingsP]);
@@ -539,14 +557,12 @@ export function MachineNvlReportPanel({
         setMaterials(normalizeMaterialsInventory(data));
       });
 
-      void Promise.all([productionP, dauCaP, cuoiCaP]).then(([productionResult, dauCaResult, cuoiCaResult]) => {
+      void Promise.all([productionP, dauCaP]).then(([productionResult, dauCaResult]) => {
         if (!alive) return;
         if (productionResult.res.ok) setProductionOrders(normalizeProductionOrders(productionResult.data));
         const dauCaList = dauCaResult.res.ok ? normalizeMachineNvlReports(dauCaResult.data) : [];
-        const cuoiCaList = cuoiCaResult.res.ok ? normalizeMachineNvlReports(cuoiCaResult.data) : [];
         setDauCaReports(dauCaList);
-        setCuoiCaReports(cuoiCaList);
-        setReports(activeKind === 'dau_ca' ? dauCaList : cuoiCaList);
+
       });
     };
 
@@ -583,7 +599,7 @@ export function MachineNvlReportPanel({
     setSelectedStaffNames(nextStaff);
     setNote(report.note);
     setLines(
-      report.lines.length > 0 ? report.lines.map(savedMachineNvlLineToFormLine) : [emptyMachineNvlLine()]
+      report.lines.length > 0 ? report.lines.map(line => savedMachineNvlLineToFormLine(line.kiemKeTruocTra ?? line)) : [emptyMachineNvlLine()]
     );
     setMessage('');
     hubShared?.applyFromForm({
@@ -711,12 +727,6 @@ export function MachineNvlReportPanel({
 
   const machineNvlStaffText = selectedStaffNames.join(', ');
   const canPickPreviousCuoiCa = Boolean(isDauCaTab && date && shift && machineRef.trim());
-  const [traKho, setTraKho] = useState<MachineNvlTraKho[]>([]);
-  // Tải lại khi đổi ca/máy hoặc mở hộp chọn để thấy phiếu trả kho vừa chốt.
-  useEffect(() => {
-    if (!isDauCaTab) return;
-    void fetchMachineNvlTraKho().then(setTraKho);
-  }, [isDauCaTab, date, shift, machineRef, autofillPickerKind]);
   const previousCuoiCaReport = useMemo(() => {
     if (!canPickPreviousCuoiCa) return null;
     const latest = findLatestPreviousCuoiCaReport(
@@ -727,8 +737,8 @@ export function MachineNvlReportPanel({
       date,
       shift
     );
-    return latest ? subtractTraKhoFromCuoiCa(latest, traKho) : null;
-  }, [canPickPreviousCuoiCa, cuoiCaReports, traKho, selectedMachine, machineRef, date, shift]);
+    return latest;
+  }, [canPickPreviousCuoiCa, cuoiCaReports, selectedMachine, machineRef, date, shift]);
   const previousDauCaReport = useMemo(() => {
     if (isDauCaTab) return null;
     if (!date || !shift) return null;
@@ -804,7 +814,7 @@ export function MachineNvlReportPanel({
 
     const nextLines = mergeMachineNvlAutofillLines(
       defaultLines.length > 0 ? defaultLines : lines,
-      subtractTraKhoFromCuoiCa(selected, traKho).lines.map(savedCuoiCaLineToDauCaFormLine)
+      selected.lines.map(savedCuoiCaLineToDauCaFormLine)
     );
     setLines(nextLines);
     setNote(prev => {

@@ -198,6 +198,8 @@ import {
   type BbTongHopThucXuatLineRow
 } from '../utils/controlBoardBbMachineReport';
 import { isWarehouseKgUnit } from '../utils/warehouseWeight';
+import { isMachineNvlTronMaterial } from '../utils/machineNvlReports';
+import { isBbExcludedTronAggregateMaterial } from '../utils/controlBoardBbMachineReport';
 import { isWarehousePlasticNvlLine } from '../utils/controlBoardShiftSummary';
 import type { BbProductionOrderGroup } from '../utils/controlBoardBbMachineReport';
 
@@ -2951,11 +2953,34 @@ export default function ControlBoardBbMachineReportTable({
   const canTuDongBannerNhuaTtFormula = canTuDongTongHopBanner?.formulas.nhuaTt ?? '';
   const canTuDongBannerNhuaDmFormula = canTuDongTongHopBanner?.formulas.nhuaDm ?? '';
   const plasticDamagedWeightKg = damagedWeightByKind.plasticKg;
-  /** Thực tế sử dụng = Tồn đầu ca + Xuất nhựa (ca) − Tồn cuối ca. */
+  const returnBuckets = new Set<string>();
+  let returnedPlasticKg = 0;
+  const machineKeys = [machineFilter, selectedMachine?.code, selectedMachine?.name]
+    .filter(Boolean).map(value => normalizeProductCodeKey(String(value)));
+  for (const report of machineNvlReports) {
+    if (!report.traKho?.length || (dateFrom && report.ngay < dateFrom) || (dateTo && report.ngay > dateTo)) continue;
+    if (shiftFilter !== 'all' && !shiftNamesMatch(report.ca, shiftFilter)) continue;
+    if (machineFilter !== 'all' && ![report.maMay, report.tenMay].some(value => machineKeys.includes(normalizeProductCodeKey(value)))) continue;
+    const key = [report.ngay, report.ca, normalizeProductCodeKey(report.maMay || report.tenMay)].join('|');
+    if (returnBuckets.has(key) || machineNvlReports.some(candidate =>
+      candidate.reportKind === 'cuoi_ca' && candidate.ngay === report.ngay &&
+      shiftNamesMatch(candidate.ca, report.ca) &&
+      normalizeProductCodeKey(candidate.maMay || candidate.tenMay) === normalizeProductCodeKey(report.maMay || report.tenMay)
+    )) continue;
+    returnBuckets.add(key);
+    for (const line of report.traKho) {
+      if (isWarehouseKgUnit(line.don_vi) && isMachineNvlTronMaterial(line.ma_npl, line.don_vi) &&
+          (!isBbExcludedTronAggregateMaterial(line.ma_npl) || normalizeProductCodeKey(line.ma_npl) === 'NHUA-TRON')) {
+        returnedPlasticKg += Number(line.so_luong) || 0;
+      }
+    }
+  }
+  const effectiveClosingPlasticKg = cuoiCaWeightByKind.plasticKg + returnedPlasticKg;
+  const effectiveClosingTotalKg = cuoiCaWeightByKind.totalKg + returnedPlasticKg;
   const plasticUsedLtKg =
     exportWeightByKindForPlasticBanner.plasticKg +
     dauCaWeightByKind.plasticKg -
-    cuoiCaWeightByKind.plasticKg;
+    effectiveClosingPlasticKg;
   /** Chênh lệch = TL nhựa TP (trừ màng nếu cách nhiệt) − Thực tế sử dụng + Lỗi. */
   const plasticDifferenceWeightKg = displayedPlasticWeightKg - plasticUsedLtKg + plasticDamagedWeightKg;
   const plasticSummaryRow = {
@@ -3024,7 +3049,7 @@ export default function ControlBoardBbMachineReportTable({
       damagedRows,
       sanLuongGroups,
       dauCaPlasticKg: dauCaWeightByKind.plasticKg,
-      cuoiCaPlasticKg: cuoiCaWeightByKind.plasticKg,
+      cuoiCaPlasticKg: effectiveClosingPlasticKg,
       exportPlasticKg: exportWeightByKindForPlasticBanner.plasticKg,
       requiredKg: plasticSummaryRow.requiredKg,
       finishedKg: plasticSummaryRow.finishedKg,
@@ -3050,7 +3075,7 @@ export default function ControlBoardBbMachineReportTable({
     damagedRows,
     sanLuongGroups,
     dauCaWeightByKind.plasticKg,
-    cuoiCaWeightByKind.plasticKg,
+    effectiveClosingPlasticKg,
     exportWeightByKindForPlasticBanner.plasticKg,
     plasticSummaryRow,
     insulationPlasticNorm.weightKg,
@@ -3922,8 +3947,8 @@ export default function ControlBoardBbMachineReportTable({
             <p className="mt-0.5 font-mono text-base font-semibold tabular-nums text-zinc-900">
               {isLoading
                 ? '…'
-                : cuoiCaWeightByKind.totalKg > 0
-                  ? `${formatKg(cuoiCaWeightByKind.totalKg, 2)} kg`
+                : effectiveClosingTotalKg > 0
+                  ? `${formatKg(effectiveClosingTotalKg, 2)} kg`
                   : '—'}
             </p>
             <div className="mt-auto grid grid-cols-2 gap-2 border-t border-slate-100 pt-2">
@@ -3932,8 +3957,8 @@ export default function ControlBoardBbMachineReportTable({
                 <p className="font-mono text-[13px] font-semibold tabular-nums text-zinc-800">
                   {isLoading
                     ? '…'
-                    : cuoiCaWeightByKind.plasticKg > 0
-                      ? `${formatKg(cuoiCaWeightByKind.plasticKg, 2)} kg`
+                    : effectiveClosingPlasticKg > 0
+                      ? `${formatKg(effectiveClosingPlasticKg, 2)} kg`
                       : '—'}
                 </p>
               </div>
@@ -4178,7 +4203,7 @@ export default function ControlBoardBbMachineReportTable({
                 },
                 {
                   label: 'Thực dùng',
-                  title: 'Tồn đầu ca + Xuất nhựa (ca) − Tồn cuối ca',
+                  title: 'Tồn đầu ca + Xuất nhựa − Tồn cuối ca (lấy theo phiếu trả kho khi thiếu kiểm kê)',
                   metric: 'stock_net' as const,
                   display: isLoading
                     ? '…'
